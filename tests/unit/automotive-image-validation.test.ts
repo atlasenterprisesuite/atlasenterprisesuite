@@ -19,3 +19,13 @@ describe('ATLAS Automotive image intake — local-only validation', () => {
     expect(validateAutomotiveImageSignature('image/jpeg', jpeg, 8 * 1024 * 1024 + 1)).toMatch(/8 MB/i);
   });
 });
+
+describe('RUN 020 — local image metadata validation', () => {
+  const header = Uint8Array.of(255,216,255,224,0,16,74,70,73,70,0,1);
+  it.each([NaN, 1.5, Infinity, -Infinity])('rejects invalid numeric size %s', size => {
+    expect(validateAutomotiveImageSignature('image/jpeg', header, size)).toMatch(/size/i);
+  });
+  it('rejects a header larger than the declared file', () => {
+    expect(validateAutomotiveImageSignature('image/jpeg', header, 3)).toMatch(/size/i);
+  });
+});

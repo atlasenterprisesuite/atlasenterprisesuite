@@ -8,8 +8,10 @@ export function validateAutomotiveImageSignature(
   bytes: Uint8Array,
   size: number
 ): string | null {
+  if (!Number.isSafeInteger(size)) return 'Invalid image file size.';
   if (size <= 0) return 'The image file is empty.';
   if (size > MAX_AUTOMOTIVE_IMAGE_BYTES) return 'Images must be 8 MB or smaller.';
+  if (bytes.length > size) return 'Image header exceeds declared file size.';
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return 'Unsupported image type. Use JPEG, PNG or WebP.';
   const jpeg = mime === 'image/jpeg' &&
     bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
