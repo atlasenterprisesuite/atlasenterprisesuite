@@ -1,0 +1,233 @@
+"""22-RPC runtime regression suite; isolated native Auth only.
+No production access, no synthetic auth.uid, no certification marker on failure.
+"""
+import hashlib
+import json
+import secrets
+import uuid
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+SIGNATURES = {
+    'people_create_worker': 'uuid,text,text,text,text,text',
+    'people_update_worker': 'uuid,uuid,text,text,text,text,text',
+    'people_create_time_entry': 'uuid,uuid,date,timestamptz,timestamptz,integer',
+    'people_transition_time_entry': 'uuid,uuid,text',
+    'people_create_requisition': 'uuid,text,text',
+    'people_create_candidate': 'uuid,text,text,text',
+    'people_create_application': 'uuid,uuid,uuid',
+    'people_transition_application': 'uuid,uuid,text,text',
+    'people_set_compensation': 'uuid,uuid,text,numeric,numeric,date',
+    'people_set_deduction': 'uuid,uuid,text,text,text,text,numeric,boolean',
+    'payroll_create_schedule': 'uuid,text,text',
+    'payroll_create_run': 'uuid,uuid,date,date,date',
+    'payroll_upsert_line': 'uuid,uuid,uuid,numeric,numeric,numeric,numeric,numeric,numeric,numeric,numeric',
+    'payroll_transition_run': 'uuid,uuid,text,text',
+    'payroll_record_federal_w4_election': 'uuid,uuid,integer,text,boolean,numeric,numeric,numeric,numeric,boolean,boolean,date,text',
+    'payroll_determine_us_federal_2026': 'uuid,uuid,uuid,numeric,numeric,numeric,text',
+    'care_create_participant': 'uuid,text,text',
+    'care_create_caregiver': 'uuid,text,uuid,text,text,date',
+    'care_create_plan': 'uuid,uuid,uuid,text,date,date,integer',
+    'care_create_time_entry': 'uuid,uuid,date,timestamptz,timestamptz',
+    'care_transition_time_entry': 'uuid,uuid,text,text',
+    'care_get_capability_readiness': 'uuid',
+}
+
+TABLES = (
+    'people_workers', 'people_time_entries', 'people_requisitions',
+    'people_candidates', 'people_applications', 'people_compensation',
+    'people_deductions', 'payroll_schedules', 'payroll_runs',
+    'payroll_run_lines', 'payroll_federal_w4_elections',
+    'payroll_tax_determinations', 'care_people', 'care_caregivers',
+    'care_plans', 'care_time_entries',
+)
+
+
+def run_full_rpc_suite(sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work):
+    """Exercises all exact signatures with genuine Auth tokens and disposable data.
+    Committed membership revocation is checked separately from concurrent revocation.
+    """
+    def query(statement):
+        return sql('-Atqc', statement, capture=True).strip()
+
+    def check(condition, marker):
+        require(condition, 'P0_FULL_RPC_' + marker)
+
+    check(len(SIGNATURES) == 22, 'INVENTORY')
+    signatures = ','.join("('public.%s(%s)')" % item for item in SIGNATURES.items())
+    catalog = query("""
+        WITH expected(signature) AS (VALUES """ + signatures + """)
+        SELECT count(*) FROM expected e
+        JOIN pg_proc p ON p.oid=to_regprocedure(e.signature)
+        WHERE p.prosecdef
+          AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+          AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+          AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                          WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
+        """)
+    check(catalog == '22', 'EXACT_SIGNATURE_ACL')
+    print('FULL_RPC_EXACT_SIGNATURE_ACL_OK 22', flush=True)
+
+    # The original three-RPC test suspended this fixture owner. Restore only that
+    # disposable test membership, not a real account, before the full suite.
+    sql('-qc', f"UPDATE public.organization_members SET status='active' WHERE org_id='{org_a}' AND user_id='{user}';")
+    code, viewer = request('/auth/v1/signup', body={
+        'email': 'atlas-rpc-viewer-' + uuid.uuid4().hex + '@example.com',
+        'password': secrets.token_urlsafe(32),
+    })
+    check(code in (200, 201) and isinstance(viewer, dict), 'VIEWER_SIGNUP')
+    viewer_id = str(uuid.UUID(viewer['user']['id']))
+    viewer_token = viewer.get('access_token')
+    check(isinstance(viewer_token, str) and viewer_token.count('.') == 2 and viewer_id not in (user, other_user), 'VIEWER_AUTH')
+    sql('-qc', f"INSERT INTO public.organization_members(org_id,user_id,role,status) VALUES ('{org_a}','{viewer_id}','viewer','active');")
+
+    # Hash committed domain state, not sequences or security logs. Denied calls
+    # may generate an audit event; they may not change business records.
+    parts = [
+        "(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id),'[]'::jsonb) FROM public." + t + " t)"
+        for t in TABLES
+    ]
+    def snapshot():
+        return query("SELECT md5(jsonb_build_array(" + ",".join(parts) + ")::text)")
+
+    tested = {}
+    revocations = []
+    def denied(name, actor, args, expected, label):
+        before = snapshot()
+        status, obj = request('/rest/v1/rpc/' + name, actor, args)
+        if actor is None:
+            check(status in (401, 403, 404), label + '_ANON_' + name)
+        else:
+            check(status in (400, 401, 403) and isinstance(obj, dict)
+                  and obj.get('message') in expected, label + '_AUTHZ_' + name)
+        check(snapshot() == before, label + '_MUTATION_' + name)
+
+    def call(name, table, args, expected, fields=None, existing=None, revoke_args=None):
+        check(name in SIGNATURES and name not in tested, 'DUPLICATE_OR_UNKNOWN')
+        payload = dict(args, p_org_id=org_a)
+        for actor, label in ((other_token, 'CROSS_TENANT'), (viewer_token, 'SAME_TENANT_VIEWER'), (None, 'ANON')):
+            denied(name, actor, payload, expected, label)
+        status, result = request('/rest/v1/rpc/' + name, token, payload)
+        check(status == 200, 'POSITIVE_' + name)
+        if table:
+            check(isinstance(result, str), 'RETURN_TYPE_' + name)
+            row = str(uuid.UUID(result))
+            check(existing is None or row == existing, 'IDENTITY_' + name)
+            data = json.loads(query(f"SELECT to_jsonb(t)::text FROM public.{table} t WHERE id='{row}' AND org_id='{org_a}'"))
+            for k, v in (fields or {}).items():
+                check(data.get(k) == v, 'STATE_' + name + '_' + k)
+            code, rows = request('/rest/v1/' + table + '?select=id&id=eq.' + row, other_token)
+            check(code == 200 and rows == [], 'RLS_OTHER_' + name)
+            code, rows = request('/rest/v1/' + table + '?select=id&id=eq.' + row, token)
+            check(code == 200 and rows == [{'id': row}], 'RLS_OWNER_' + name)
+        else:
+            check(isinstance(result, dict) and isinstance(result.get('capabilities'), dict), 'READINESS_' + name)
+            row = result
+        tested[name] = True
+        revocations.append((name, dict(revoke_args if revoke_args is not None else args, p_org_id=org_a), expected))
+        print('FULL_RPC_POSITIVE_DENIAL_RLS_OK ' + name, flush=True)
+        return row
+
+    hr = ('hr_write_required',)
+    time_write = ('people_time_write_required',)
+    pay = ('payroll_write_required',)
+    care = ('care_write_required',)
+    day = '2026-06-01'
+    start, end = day + 'T09:00:00Z', day + 'T10:00:00Z'
+    worker = call('people_create_worker','people_workers',{'p_full_name':'Full suite worker'},hr,{'full_name':'Full suite worker'})
+    call('people_update_worker','people_workers',{'p_worker_id':worker,'p_full_name':'Updated worker','p_email':None,'p_department':'Lab','p_job_title':'Fixture','p_status':'active'},hr,{'full_name':'Updated worker','status':'active'},worker)
+    entry = call('people_create_time_entry','people_time_entries',{'p_worker_id':worker,'p_work_date':day,'p_clock_in':start,'p_clock_out':end},time_write,{'status':'draft'})
+    call('people_transition_time_entry','people_time_entries',{'p_entry_id':entry,'p_action':'submit'},time_write+hr,{'status':'submitted'},entry,{'p_entry_id':entry,'p_action':'approve'})
+    req = call('people_create_requisition','people_requisitions',{'p_title':'Full suite requisition'},hr,{'status':'open'})
+    candidate = call('people_create_candidate','people_candidates',{'p_full_name':'Synthetic candidate'},hr,{'full_name':'Synthetic candidate'})
+    application = call('people_create_application','people_applications',{'p_requisition_id':req,'p_candidate_id':candidate},hr,{'stage':'applied'})
+    call('people_transition_application','people_applications',{'p_application_id':application,'p_next_stage':'screening'},hr,{'stage':'screening'},application,{'p_application_id':application,'p_next_stage':'interview'})
+    call('people_set_compensation','people_compensation',{'p_worker_id':worker,'p_pay_type':'hourly','p_hourly_rate':20,'p_annual_salary':None,'p_effective_from':day},pay,{'hourly_rate':20})
+    call('people_set_deduction','people_deductions',{'p_worker_id':worker,'p_code':'LAB','p_label':'Synthetic deduction','p_treatment':'posttax','p_calculation_type':'fixed','p_amount':10},pay,{'amount':10})
+    schedule = call('payroll_create_schedule','payroll_schedules',{'p_name':'Full suite weekly','p_frequency':'weekly'},pay,{'frequency':'weekly'})
+    run = call('payroll_create_run','payroll_runs',{'p_schedule_id':schedule,'p_period_start':day,'p_period_end':'2026-06-07','p_pay_date':'2026-06-08'},pay,{'status':'draft'})
+    call('payroll_upsert_line','payroll_run_lines',{'p_run_id':run,'p_worker_id':worker,'p_regular_hours':40,'p_overtime_hours':0,'p_hourly_rate':20,'p_overtime_multiplier':1.5,'p_salary_period_amount':None,'p_pretax_deductions':0,'p_taxes_withheld':0,'p_posttax_deductions':0},pay,{'gross_pay':800,'net_pay':800})
+    w4 = call('payroll_record_federal_w4_election','payroll_federal_w4_elections',{'p_worker_id':worker,'p_form_year':2026,'p_filing_status':'single_or_married_filing_separately','p_effective_from':day,'p_source_evidence_hash':hashlib.sha256(b'isolated synthetic W4').hexdigest()},pay,{'worker_id':worker,'form_year':2026})
+    tax_args = {'p_run_id':run,'p_worker_id':worker}
+    tax = call('payroll_determine_us_federal_2026','payroll_tax_determinations',tax_args,pay,{'w4_election_id':w4,'run_id':run,'worker_id':worker})
+    before = snapshot()
+    status, again = request('/rest/v1/rpc/payroll_determine_us_federal_2026',token,dict(tax_args,p_org_id=org_a))
+    check(status == 200 and again == tax and snapshot() == before, 'TAX_IDEMPOTENCY')
+    print('FULL_RPC_FEDERAL_DETERMINATION_IDEMPOTENCY_OK', flush=True)
+    call('payroll_transition_run','payroll_runs',{'p_run_id':run,'p_action':'calculate'},pay+('payroll_approve_required',),{'status':'calculated'},run,{'p_run_id':run,'p_action':'approve'})
+    participant = call('care_create_participant','care_people',{'p_display_name':'Full suite participant','p_eligibility_status':'eligible'},care,{'eligibility_status':'eligible'})
+    caregiver = call('care_create_caregiver','care_caregivers',{'p_full_name':'Synthetic caregiver','p_worker_id':worker,'p_authorization_status':'authorized','p_certification_status':'verified','p_certification_expires_on':'2026-12-31'},care,{'authorization_status':'authorized'})
+    plan = call('care_create_plan','care_plans',{'p_participant_id':participant,'p_caregiver_id':caregiver,'p_name':'Synthetic plan','p_start_date':day,'p_end_date':'2026-12-31','p_authorized_minutes_per_week':600},care,{'status':'active'})
+    care_entry = call('care_create_time_entry','care_time_entries',{'p_plan_id':plan,'p_work_date':day,'p_started_at':start,'p_ended_at':end},care,{'minutes':60,'status':'draft'})
+    call('care_transition_time_entry','care_time_entries',{'p_entry_id':care_entry,'p_action':'submit'},care+('care_approve_required',),{'status':'submitted'},care_entry,{'p_entry_id':care_entry,'p_action':'approve'})
+    call('care_get_capability_readiness',None,{},('care_read_required',))
+
+    check(set(tested) == set(SIGNATURES), 'POSITIVE_COVERAGE')
+    print('FULL_RPC_POSITIVE_COVERAGE=22', flush=True)
+    sql('-qc', f"UPDATE public.organization_members SET status='suspended' WHERE org_id='{org_a}' AND user_id='{user}';")
+    for name, args, expected in revocations:
+        denied(name, token, args, expected, 'COMMITTED_REVOCATION')
+        print('FULL_RPC_COMMITTED_REVOCATION_OK ' + name, flush=True)
+    check(len(revocations) == 22, 'REVOCATION_COVERAGE')
+    # Strict revocation ordering: an independently blocked business request
+    # must not commit a mutation after membership revocation has committed.
+    # This is ONE concurrent case, not all-22 concurrency coverage.
+    sql('-qc', f"UPDATE public.organization_members SET status='active' WHERE org_id='{org_a}' AND user_id='{user}';")
+    name = 'atlas_777_lock_' + uuid.uuid4().hex[:12]
+    holder = subprocess.Popen(
+        ['psql','-X','-Atq','--no-password','-v','ON_ERROR_STOP=1'],
+        env=dict(pg,PGAPPNAME=name),cwd=work,text=True,
+        stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    def wait_for(statement):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            found = query(statement)
+            if found:
+                return found
+            time.sleep(0.1)
+        return None
+    before = snapshot()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = None
+        try:
+            holder.stdin.write(f"BEGIN; SELECT id FROM public.payroll_runs WHERE id='{run}' FOR UPDATE;\n")
+            holder.stdin.flush()
+            pid = wait_for(f"SELECT pid FROM pg_stat_activity WHERE application_name='{name}' AND state='idle in transaction'")
+            check(pid is not None and pid.isdigit(), 'CONCURRENT_HOLDER_READY')
+            args = dict(p_org_id=org_a,p_run_id=run,p_worker_id=worker,p_regular_hours=41,p_overtime_hours=0,p_hourly_rate=20,p_overtime_multiplier=1.5,p_salary_period_amount=None,p_pretax_deductions=0,p_taxes_withheld=0,p_posttax_deductions=0)
+            future = executor.submit(request,'/rest/v1/rpc/payroll_upsert_line',token,args)
+            waiter = wait_for(f"SELECT pid FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid)) LIMIT 1")
+            check(waiter is not None, 'CONCURRENT_REQUEST_NOT_OBSERVED')
+            # If the authority instead serializes revocation behind in-flight
+            # work, this scenario must be classified separately, not falsely pass.
+            sql('-qc', f"SET lock_timeout='2s'; UPDATE public.organization_members SET status='suspended' WHERE org_id='{org_a}' AND user_id='{user}';")
+            check(query(f"SELECT status FROM public.organization_members WHERE org_id='{org_a}' AND user_id='{user}'") == 'suspended', 'CONCURRENT_REVOCATION_NOT_COMMITTED')
+            print('FULL_RPC_CONCURRENT_REVOCATION_COMMITTED_BEFORE_RELEASE', flush=True)
+        finally:
+            if holder.poll() is None:
+                try:
+                    holder.stdin.write("ROLLBACK;\n\\q\n")
+                    holder.stdin.flush()
+                    holder.wait(timeout=3)
+                except (OSError,subprocess.TimeoutExpired):
+                    holder.kill()
+                    holder.wait()
+            holder.stdin.close()
+        status, obj = future.result(timeout=16)
+    check(status in (400,401,403) and isinstance(obj,dict) and obj.get('message')=='payroll_write_required' and snapshot()==before, 'CONCURRENT_PAYROLL_MUTATION_OR_UNCLASSIFIED_DENIAL')
+    print('FULL_RPC_CONCURRENT_PAYROLL_REVOCATION_OK', flush=True)
+
+    # Report effective permissions, never hide a remaining default ACL.
+    tables = ','.join("'" + t + "'" for t in TABLES)
+    bad = query("""
+        SELECT coalesce(string_agg(c.relname,',' ORDER BY c.relname),'') FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname IN (""" + tables + """)
+        AND (NOT c.relrowsecurity OR has_table_privilege('anon',c.oid,'TRUNCATE')
+          OR has_table_privilege('authenticated',c.oid,'TRUNCATE'))
+        """)
+    if bad:
+        print('FULL_RPC_DOMAIN_TABLE_ACL_REVIEW_REQUIRED ' + bad, flush=True)
+    check(not bad, 'DOMAIN_TABLE_ACL')
+    print('FULL_RPC_22_COMMITTED_REVOCATION_AND_CATALOG_OK; FULL_CONCURRENCY_AND_INTEGRATION_REMAIN_OPEN', flush=True)

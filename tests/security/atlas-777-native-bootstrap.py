@@ -145,7 +145,11 @@ enable_signup = false
                     with opener.open(req, timeout=15) as r:
                         return r.status, json.load(r)
                 except urllib.error.HTTPError as e:
-                    return e.code, None
+                    try:
+                        payload = json.loads(e.read(65536))
+                    except (ValueError, OSError):
+                        payload = None
+                    return e.code, payload if isinstance(payload, dict) else None
             code, auth = request('/auth/v1/signup', body={'email': 'atlas-foundation-' + uuid.uuid4().hex + '@example.com', 'password': secrets.token_urlsafe(32)})
             require(code in (200, 201) and isinstance(auth, dict), 'P0_NATIVE_AUTH_SIGNUP')
             token = auth.get('access_token')
@@ -230,6 +234,10 @@ enable_signup = false
             domain_sources = [
                 ('20260923201500_atlas_people_core.sql', '97dad3249fdb5af7a3ef66315f72c00e3bac142c'),
                 ('20260923203000_atlas_payroll_core.sql', 'a55bc53ce2586d0235c6e09cc486076df3ddd666'),
+                ('20261004190000_atlas_payroll_control_plane.sql', 'd755b05470e9b10cfb9b398e38841c1e3ae5fe8d'),
+                ('20261004195000_atlas_people_payroll_least_privilege.sql', '17a7420c92dcfc432b50e06ed89344b50ef5245a'),
+                ('20261004203000_atlas_payroll_us_federal_tax_2026.sql', '8d475a708e8b54aae1639478dd965c7328c96cb2'),
+                ('20261004204500_atlas_payroll_us_federal_determination_persistence.sql', '5be4b0494c11afe4384511278a3ee8c64b05a78f'),
                 ('20261007081500_atlas_care_core.sql', '9e89d1df90955b95a3d665aa316bc2753176c79f'),
             ]
             for filename, expected_blob in domain_sources:
@@ -245,8 +253,8 @@ enable_signup = false
                 WHERE n.nspname='public' AND p.prosecdef
                   AND p.proname ~ '^(people|payroll|care)_'
                   AND has_function_privilege('authenticated',p.oid,'EXECUTE')""", capture=True).strip()
-            require(count == '20', 'P0_DOMAIN_RPC_INVENTORY_CHANGED')
-            print('DOMAIN_CORE_RPC_COUNT=20; historical advisor target 22 requires reconciliation', flush=True)
+            require(count == '22', 'P0_DOMAIN_RPC_INVENTORY_CHANGED')
+            print('DOMAIN_CORE_RPC_COUNT=22; exact signature and behavioral tests follow', flush=True)
             sql('-qc', "NOTIFY pgrst, 'reload schema';")
             code, second = request('/auth/v1/signup', body={'email': 'atlas-domain-' + uuid.uuid4().hex + '@example.com', 'password': secrets.token_urlsafe(32)})
             require(code in (200, 201) and isinstance(second, dict), 'P0_SECOND_AUTH_SIGNUP')
@@ -289,6 +297,9 @@ enable_signup = false
                 require(sql('-Atqc', f"SELECT count(*) FROM public.{table} WHERE org_id='{org_a}'",capture=True).strip()=='1', 'P0_DOMAIN_REVOKED_MUTATION_' + rpc)
                 print('DOMAIN_RPC_COMMITTED_REVOCATION_DENIAL_OK ' + rpc, flush=True)
             print('DOMAIN_FIRST_SLICE_ONLY; 3 RPCs checked, concurrency and complete inventory remain open', flush=True)
+            import runpy
+            suite = runpy.run_path(str(root / 'tests/security/atlas-777-full-rpc-suite.py'))
+            suite['run_full_rpc_suite'](sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work)
         finally:
             pending_error = sys.exc_info()[0] is not None
             try:
