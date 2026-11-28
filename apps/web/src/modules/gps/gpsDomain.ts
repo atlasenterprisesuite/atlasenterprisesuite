@@ -147,3 +147,16 @@ export function formatDuration(seconds: number) {
   const remainder = minutes % 60;
   return remainder ? `${hours} h ${remainder} min` : `${hours} h`;
 }
+
+/** Reject absent, blank, ambiguous or invalid shared coordinates; explicit zero remains valid. */
+export function parseSharedGpsDestination(search: string): GpsPoint | null {
+  const params = new URLSearchParams(search);
+  const latitude = params.getAll('lat');
+  const longitude = params.getAll('lon');
+  if (latitude.length !== 1 || longitude.length !== 1) return null;
+  if (!latitude[0].trim() || !longitude[0].trim()) return null;
+  const lat = Number(latitude[0]);
+  const lon = Number(longitude[0]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon, label: params.get('label')?.trim() || 'Destino compartido' };
+}

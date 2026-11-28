@@ -11,6 +11,7 @@ on:
       - "docs/validation/**"
       - "scripts/verify-accounting-reconciliation-browser.mjs"
       - "scripts/verify-chronos-browser.mjs"
+      - "scripts/verify-automotive-browser.mjs"
       - ".github/workflows/accessibility-validation.yml"
   push:
     branches: ["main"]
@@ -22,6 +23,7 @@ on:
       - "docs/validation/**"
       - "scripts/verify-accounting-reconciliation-browser.mjs"
       - "scripts/verify-chronos-browser.mjs"
+      - "scripts/verify-automotive-browser.mjs"
       - ".github/workflows/accessibility-validation.yml"
   workflow_dispatch:
 
@@ -39,6 +41,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -116,6 +120,21 @@ jobs:
           ATLAS_PLAYWRIGHT_MODULE: /tmp/atlas-reconciliation-browser/node_modules/playwright/index.mjs
           ATLAS_CHRONOS_BASE_URL: http://127.0.0.1:4173
         run: node scripts/verify-chronos-browser.mjs
+      - name: Automotive isolated browser E2E
+        id: automotive_e2e
+        env:
+          ATLAS_PLAYWRIGHT_MODULE: /tmp/atlas-reconciliation-browser/node_modules/playwright/index.mjs
+          ATLAS_AUTOMOTIVE_BASE_URL: http://127.0.0.1:4173
+          ATLAS_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/verify-automotive-browser.mjs
+      - name: Upload Automotive browser evidence
+        if: always() && (steps.automotive_e2e.outcome == 'success' || steps.automotive_e2e.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-automotive-browser-evidence
+          path: .tmp/automotive-browser/
+          include-hidden-files: true
+          if-no-files-found: error
       - name: Upload CHRONOS browser evidence
         if: always()
         uses: actions/upload-artifact@v4

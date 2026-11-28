@@ -32,10 +32,19 @@ type AtlasNativeWindow = Window & {
   };
 };
 
-function finiteOrNull(value: unknown) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
+function finiteOrNull(value: unknown, min = -Infinity, max = Infinity) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
 }
+
+function validatedSample(lat: unknown, lon: unknown, accuracy: unknown, heading: unknown, speed: unknown, timestamp: unknown): NavigationLocationSample | null {
+  const latitude = finiteOrNull(lat, -90, 90);
+  const longitude = finiteOrNull(lon, -180, 180);
+  const observedAt = finiteOrNull(timestamp, 1);
+  if (latitude === null || longitude === null || observedAt === null) return null;
+  return { lat: latitude, lon: longitude, accuracy_m: finiteOrNull(accuracy, 0), heading_deg: finiteOrNull(heading, 0, 360), speed_mps: finiteOrNull(speed, 0), timestamp: observedAt };
+}
+
+const activeNativeSessions = new WeakMap<AtlasNativeWindow, () => void>();
 
 function nativeBridgeSource(nativeWindow: AtlasNativeWindow): NavigationLocationSource | null {
   const handler = nativeWindow.webkit?.messageHandlers?.atlasNavigation;
@@ -44,35 +53,39 @@ function nativeBridgeSource(nativeWindow: AtlasNativeWindow): NavigationLocation
   return {
     kind: 'apple-native-bridge',
     start(onSample, onError) {
-      nativeWindow.__atlasNavigationReceive = (payload) => {
+      activeNativeSessions.get(nativeWindow)?.();
+      let stopped = false;
+      const receive = (payload: NativeBridgePayload) => {
+        if (stopped || nativeWindow.__atlasNavigationReceive !== receive) return;
         if (payload?.event === 'error') {
           onError(String(payload.error || 'native_location_error'));
           return;
         }
         if (payload?.event !== 'location') return;
-        const lat = Number(payload.latitude);
-        const lon = Number(payload.longitude);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-        onSample({
-          lat,
-          lon,
-          accuracy_m: finiteOrNull(payload.horizontal_accuracy_m),
-          heading_deg: finiteOrNull(payload.course_deg),
-          speed_mps: finiteOrNull(payload.speed_mps),
-          timestamp: Number.isFinite(Number(payload.timestamp_ms))
-            ? Number(payload.timestamp_ms)
-            : Date.now()
-        });
+        const sample = validatedSample(payload.latitude, payload.longitude, payload.horizontal_accuracy_m, payload.course_deg, payload.speed_mps, payload.timestamp_ms);
+        if (sample) onSample(sample);
       };
-      handler.postMessage({
-        operation: 'start',
-        desired_accuracy: 'best_for_navigation',
-        activity_type: 'automotive_navigation'
-      });
-      return () => {
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        if (activeNativeSessions.get(nativeWindow) !== stop) return;
+        activeNativeSessions.delete(nativeWindow);
+        if (nativeWindow.__atlasNavigationReceive === receive) delete nativeWindow.__atlasNavigationReceive;
         try { handler.postMessage({ operation: 'stop' }); } catch {}
-        delete nativeWindow.__atlasNavigationReceive;
       };
+      activeNativeSessions.set(nativeWindow, stop);
+      nativeWindow.__atlasNavigationReceive = receive;
+      try {
+        handler.postMessage({
+          operation: 'start',
+          desired_accuracy: 'best_for_navigation',
+          activity_type: 'automotive_navigation'
+        });
+      } catch {
+        stop();
+        onError('native_location_unavailable');
+      }
+      return stop;
     }
   };
 }
@@ -81,33 +94,35 @@ function browserSource(): NavigationLocationSource {
   return {
     kind: 'browser-geolocation',
     start(onSample, onError) {
-      if (!navigator.geolocation) {
+      const geolocation = typeof navigator !== 'undefined' ? navigator.geolocation : undefined;
+      if (!geolocation) {
         onError('geolocation_unavailable');
         return () => {};
       }
-
-      const id = navigator.geolocation.watchPosition((position) => {
-        onSample({
-          lat: position.coords.latitude,
-          lon: position.coords.longitude,
-          accuracy_m: Number.isFinite(position.coords.accuracy) ? position.coords.accuracy : null,
-          heading_deg: typeof position.coords.heading === 'number' && Number.isFinite(position.coords.heading)
-            ? position.coords.heading
-            : null,
-          speed_mps: typeof position.coords.speed === 'number' && Number.isFinite(position.coords.speed)
-            ? position.coords.speed
-            : null,
-          timestamp: position.timestamp || Date.now()
+      let stopped = false;
+      let id: number;
+      try {
+        id = geolocation.watchPosition((position) => {
+          if (stopped) return;
+          const sample = validatedSample(position.coords.latitude, position.coords.longitude, position.coords.accuracy, position.coords.heading, position.coords.speed, position.timestamp);
+          if (sample) onSample(sample);
+        }, (error) => {
+          if (!stopped) onError(error.code === 1 ? 'geolocation_permission_denied' : 'geolocation_unavailable');
+        }, {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 10_000
         });
-      }, (error) => {
-        onError(error.code === 1 ? 'geolocation_permission_denied' : 'geolocation_unavailable');
-      }, {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 10_000
-      });
-
-      return () => navigator.geolocation.clearWatch(id);
+      } catch {
+        stopped = true;
+        onError('geolocation_unavailable');
+        return () => {};
+      }
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        try { geolocation.clearWatch(id); } catch {}
+      };
     }
   };
 }
