@@ -225,6 +225,70 @@ enable_signup = false
             for name in ['atlas-777-foundation-preflight.sql', 'atlas-777-people-real-dependencies.sql', 'atlas-777-privileged-function-contract.sql']:
                 sql('-f', str(root / 'tests/security' / name))
             print('FOUNDATION_CATALOG_GATES_OK; 22_RPC_TRANSACTIONAL_CERTIFICATION_STILL_REQUIRED', flush=True)
+            # First real domain slice. Source identities pinned to the inspected Git blobs.
+            # This is NOT the historical 22-RPC certification.
+            domain_sources = [
+                ('20260923201500_atlas_people_core.sql', '97dad3249fdb5af7a3ef66315f72c00e3bac142c'),
+                ('20260923203000_atlas_payroll_core.sql', 'a55bc53ce2586d0235c6e09cc486076df3ddd666'),
+                ('20261007081500_atlas_care_core.sql', '9e89d1df90955b95a3d665aa316bc2753176c79f'),
+            ]
+            for filename, expected_blob in domain_sources:
+                source = root / 'supabase/migrations' / filename
+                require(source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(root), 'P0_DOMAIN_SOURCE_PATH')
+                raw = source.read_bytes()
+                blob = hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\\0' + raw).hexdigest()
+                require(blob == expected_blob, 'P0_DOMAIN_SOURCE_BLOB_MISMATCH')
+                print('DOMAIN_SOURCE_SHA256 ' + filename + ' ' + hashlib.sha256(raw).hexdigest(), flush=True)
+                sql('-1', '-f', str(source))
+            # Verify catalog count, not the stale historical advisor total.
+            count = sql('-Atqc', """SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.prosecdef
+                  AND p.proname ~ '^(people|payroll|care)_'
+                  AND has_function_privilege('authenticated',p.oid,'EXECUTE')""", capture=True).strip()
+            require(count == '20', 'P0_DOMAIN_RPC_INVENTORY_CHANGED')
+            print('DOMAIN_CORE_RPC_COUNT=20; historical advisor target 22 requires reconciliation', flush=True)
+            sql('-qc', "NOTIFY pgrst, 'reload schema';")
+            code, second = request('/auth/v1/signup', body={'email': 'atlas-domain-' + uuid.uuid4().hex + '@example.com', 'password': secrets.token_urlsafe(32)})
+            require(code in (200, 201) and isinstance(second, dict), 'P0_SECOND_AUTH_SIGNUP')
+            other_token = second.get('access_token')
+            other_user = str(uuid.UUID(second['user']['id']))
+            require(isinstance(other_token,str) and other_token.count('.')==2 and other_user!=user, 'P0_SECOND_AUTH_JWT')
+            org_a, org_b = str(uuid.uuid4()), str(uuid.uuid4())
+            # IDs come exclusively from native Auth or uuid.uuid4; all rows are disposable fixtures.
+            sql('-qc', f"""INSERT INTO public.organizations(id,name,created_by) VALUES
+                ('{org_a}','Synthetic A','{user}'),('{org_b}','Synthetic B','{other_user}');
+                INSERT INTO public.organization_members(org_id,user_id,role,status) VALUES
+                ('{org_a}','{user}','owner','active'),('{org_b}','{other_user}','owner','active');""")
+            cases = [
+                ('people_create_worker','people_workers',{'p_full_name':'Synthetic worker'}),
+                ('payroll_create_schedule','payroll_schedules',{'p_name':'Synthetic schedule','p_frequency':'weekly'}),
+                ('care_create_participant','care_people',{'p_display_name':'Synthetic participant'}),
+            ]
+            for rpc, table, args in cases:
+                route = '/rest/v1/rpc/' + rpc
+                body_a = dict(args,p_org_id=org_a)
+                body_b = dict(args,p_org_id=org_b)
+                for _ in range(15):
+                    code, obj = request(route, token, body_a)
+                    if code != 404:
+                        break
+                    time.sleep(1)
+                require(code == 200 and isinstance(obj,str), 'P0_DOMAIN_RPC_ALLOWED_' + rpc)
+                row = str(uuid.UUID(obj))
+                require(sql('-Atqc', f"SELECT count(*) FROM public.{table} WHERE id='{row}' AND org_id='{org_a}'",capture=True).strip()=='1', 'P0_DOMAIN_RPC_ROW_SCOPE_' + rpc)
+                require(request(route, other_token, body_a)[0] in (400,401,403), 'P0_DOMAIN_CROSS_TENANT_ACCEPTED_' + rpc)
+                require(request(route, token, body_b)[0] in (400,401,403), 'P0_DOMAIN_CROSS_TENANT_ACCEPTED_' + rpc)
+                require(request(route, body=body_a)[0] in (401,403,404), 'P0_DOMAIN_ANON_ACCEPTED_' + rpc)
+                require(sql('-Atqc', f"SELECT count(*) FROM public.{table} WHERE org_id IN ('{org_a}','{org_b}')",capture=True).strip()=='1', 'P0_DOMAIN_DENIED_MUTATION_' + rpc)
+                code, rows = request('/rest/v1/' + table + '?select=id&org_id=eq.' + org_a, other_token)
+                require(code==200 and rows==[], 'P0_DOMAIN_RLS_CROSS_TENANT_' + rpc)
+                print('DOMAIN_RPC_ALLOWED_DENIED_RLS_OK ' + rpc, flush=True)
+            sql('-qc', f"UPDATE public.organization_members SET status='suspended' WHERE org_id='{org_a}' AND user_id='{user}';")
+            for rpc, table, args in cases:
+                require(request('/rest/v1/rpc/' + rpc, token, dict(args,p_org_id=org_a))[0] in (400,401,403), 'P0_DOMAIN_REVOKED_ACCEPTED_' + rpc)
+                require(sql('-Atqc', f"SELECT count(*) FROM public.{table} WHERE org_id='{org_a}'",capture=True).strip()=='1', 'P0_DOMAIN_REVOKED_MUTATION_' + rpc)
+                print('DOMAIN_RPC_COMMITTED_REVOCATION_DENIAL_OK ' + rpc, flush=True)
+            print('DOMAIN_FIRST_SLICE_ONLY; 3 RPCs checked, concurrency and complete inventory remain open', flush=True)
         finally:
             pending_error = sys.exc_info()[0] is not None
             try:
