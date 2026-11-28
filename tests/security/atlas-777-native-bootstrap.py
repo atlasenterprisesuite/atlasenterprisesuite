@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Disposable, official Supabase Auth/PG17 acquisition and Foundation replay.
+Never claims RPC certification. Only run on an ephemeral GitHub-hosted runner.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+VERSION = '3.4.0'
+ARCHIVE_SHA256 = 'd82f8fc8a1611c45b9422b10378f61df614325f7e25624acda3704544513d6ac'
+RELEASE = 'https://github.com/supabase/cli/releases/download/v3.4.0/supabase_3.4.0_linux_amd64.tar.gz'
+PREFIX = 'tests/security/recovered/'
+MANIFEST = PREFIX + 'foundation-recovery-20261128.sha256'
+MANIFEST_SHA256 = 'fa265cd1fdfb08692a2072f667eb56a58953c8d27f499381707926cc37878999'
+API_PORT, DB_PORT = 54321, 54322
+
+
+def require(condition, marker):
+    if not condition:
+        raise RuntimeError(marker)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def manifest(root):
+    require(digest(root / MANIFEST) == MANIFEST_SHA256, 'P0_MANIFEST_SHA256_MISMATCH')
+    entries = []
+    for line in (root / MANIFEST).read_text().splitlines():
+        m = re.fullmatch(r'([0-9a-f]{64})  (tests/security/recovered/\d{14}_[a-z0-9_]+\.sql)', line)
+        require(m is not None, 'P0_MANIFEST_FORMAT')
+        h, name = m.groups()
+        entries.append((h, name))
+    names = [n for _, n in entries]
+    require(len(names) == len(set(names)) == 13 and names == sorted(names), 'P0_MANIFEST_COVERAGE_ORDER')
+    for h, name in entries:
+        path = root / name
+        require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root.resolve()), 'P0_SOURCE_PATH')
+        require(digest(path) == h, 'P0_SOURCE_HASH_MISMATCH')
+    return entries
+
+
+def endpoints(status):
+    api = urllib.parse.urlsplit(status.get('API_URL', ''))
+    db = urllib.parse.urlsplit(status.get('DB_URL', ''))
+    require(api.scheme == 'http' and api.hostname in ('localhost', '127.0.0.1') and api.port == API_PORT and api.path in ('', '/') and not (api.username or api.password or api.query or api.fragment), 'P0_API_NOT_ISOLATED')
+    require(db.scheme in ('postgresql', 'postgres') and db.hostname in ('localhost', '127.0.0.1') and db.port == DB_PORT and db.path == '/postgres' and db.username == 'postgres' and db.password and not (db.query or db.fragment), 'P0_DB_NOT_ISOLATED')
+    key = status.get('PUBLISHABLE_KEY') or status.get('ANON_KEY')
+    require(isinstance(key, str) and bool(key), 'P0_NO_LOCAL_PUBLIC_KEY')
+    return 'http://127.0.0.1:54321', urllib.parse.unquote(db.password), key
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def main():
+    require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' and sys.platform == 'linux', 'P0_EPHEMERAL_HOSTED_RUNNER_REQUIRED')
+    root = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+    entries = manifest(root)
+    with tempfile.TemporaryDirectory(prefix='atlas-777-native-', dir=os.environ['RUNNER_TEMP']) as d:
+        work = Path(d)
+        (work / 'home').mkdir()
+        (work / 'supabase').mkdir()
+        env = {'PATH': os.environ['PATH'], 'HOME': str(work / 'home'), 'CI': 'true', 'SUPABASE_TELEMETRY_DISABLED': 'true'}
+        project = 'atlas-777-native-' + uuid.uuid4().hex[:12]
+        (work / 'supabase/config.toml').write_text(f'''project_id = "{project}"
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+[db]
+port = 54322
+major_version = 17
+[db.migrations]
+enabled = false
+[db.seed]
+enabled = false
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+enable_signup = true
+enable_anonymous_sign_ins = false
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+[auth.sms]
+enable_signup = false
+''')
+        archive = work / 'cli.tar.gz'
+        subprocess.run(['curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https', '--retry', '2', '--max-time', '180', '--output', str(archive), RELEASE], check=True, env=env, cwd=work)
+        require(digest(archive) == ARCHIVE_SHA256, 'P0_CLI_SHA256_MISMATCH')
+        binary = work / 'supabase-cli'
+        with tarfile.open(archive) as t:
+            members = [m for m in t.getmembers() if m.isfile() and Path(m.name).name == 'supabase']
+            require(len(members) == 1, 'P0_CLI_ARCHIVE_FORMAT')
+            with t.extractfile(members[0]) as f, binary.open('wb') as out:
+                out.write(f.read())
+        binary.chmod(0o700)
+        def cli(*args, capture=False):
+            return subprocess.run([str(binary), *args], check=True, cwd=work, env=env, text=True, stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.DEVNULL).stdout
+        require(re.fullmatch(r'v?' + re.escape(VERSION), cli('--version', capture=True).strip()) is not None, 'P0_CLI_VERSION_MISMATCH')
+        cli('start', '--help', capture=True)
+        cli('status', '--help', capture=True)
+        cli('stop', '--help', capture=True)
+        print('NATIVE_CLI_ARCHIVE_SHA256_OK', flush=True)
+        try:
+            cli('start', '-x', 'realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor')
+            for suffix, expected in [('db', 'postgres:17.12.0.002'), ('auth', 'gotrue:v2.198.0')]:
+                image = subprocess.run(['docker', 'inspect', '--format', '{{.Config.Image}} {{.Image}}', 'supabase_' + suffix + '_' + project], check=True, env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.strip()
+                tag, image_id = image.split()
+                require(tag.endswith('/' + expected) and re.fullmatch(r'sha256:[0-9a-f]{64}', image_id) is not None, 'P0_NATIVE_IMAGE_VERSION')
+                print('NATIVE_IMAGE ' + suffix + ' ' + tag + ' ' + image_id, flush=True)
+            status = json.loads(cli('status', '-o', 'json', capture=True))
+            api, password, public_key = endpoints(status)
+            pg = dict(env, PGHOST='127.0.0.1', PGPORT=str(DB_PORT), PGUSER='postgres', PGDATABASE='postgres', PGPASSWORD=password, PGCONNECT_TIMEOUT='10')
+            def sql(*args, capture=False):
+                return subprocess.run(['psql', '-X', '--no-password', '-v', 'ON_ERROR_STOP=1', *args], check=True, env=pg, cwd=work, text=True, stdout=subprocess.PIPE if capture else None).stdout
+            v = int(sql('-Atqc', 'show server_version_num', capture=True).strip())
+            require(170000 <= v < 180000, 'P0_POSTGRES_MAJOR_MISMATCH')
+            proof = sql('-Atqc', "SELECT (to_regprocedure('auth.uid()') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid=to_regclass('auth.users') AND c.relrowsecurity AND pg_get_userbyid(c.relowner)='supabase_auth_admin'))::int", capture=True).strip()
+            require(proof == '1', 'P0_NATIVE_AUTH_CATALOG')
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+            def request(path, token=None, body=None):
+                headers = {'apikey': public_key, 'Content-Type': 'application/json'}
+                if token is not None:
+                    headers['Authorization'] = 'Bearer ' + token
+                req = urllib.request.Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+                try:
+                    with opener.open(req, timeout=15) as r:
+                        return r.status, json.load(r)
+                except urllib.error.HTTPError as e:
+                    return e.code, None
+            code, auth = request('/auth/v1/signup', body={'email': 'atlas-foundation-' + uuid.uuid4().hex + '@example.com', 'password': secrets.token_urlsafe(32)})
+            require(code in (200, 201) and isinstance(auth, dict), 'P0_NATIVE_AUTH_SIGNUP')
+            token = auth.get('access_token')
+            user = str(uuid.UUID(auth['user']['id']))
+            require(isinstance(token, str) and token.count('.') == 2, 'P0_NATIVE_AUTH_JWT')
+            code, obj = request('/auth/v1/user', token)
+            require(code == 200 and isinstance(obj, dict) and obj.get('id') == user, 'P0_NATIVE_AUTH_USER')
+            require(sql('-Atqc', "SELECT EXISTS (SELECT 1 FROM auth.sessions WHERE user_id='" + user + "'::uuid)::int", capture=True).strip() == '1', 'P0_NATIVE_AUTH_SESSION')
+            sql('-qc', "CREATE FUNCTION public.atlas_777_native_auth_probe() RETURNS uuid LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,auth AS $$ SELECT auth.uid() $$; REVOKE ALL ON FUNCTION public.atlas_777_native_auth_probe() FROM PUBLIC, anon; GRANT EXECUTE ON FUNCTION public.atlas_777_native_auth_probe() TO authenticated; NOTIFY pgrst, 'reload schema';")
+            path = '/rest/v1/rpc/atlas_777_native_auth_probe'
+            for _ in range(15):
+                code, obj = request(path, token, {})
+                if code == 200:
+                    break
+                time.sleep(1)
+            require(code == 200 and obj == user, 'P0_NATIVE_AUTH_UID_VIA_REST')
+            require(request(path, 'invalid.jwt.signature', {})[0] in (401, 403), 'P0_INVALID_TOKEN_ACCEPTED')
+            require(request(path, body={})[0] in (401, 403), 'P0_ANON_AUTH_PROBE_ACCEPTED')
+            sql('-qc', "DROP FUNCTION public.atlas_777_native_auth_probe(); NOTIFY pgrst, 'reload schema';")
+            print(f'NATIVE_AUTH_POSITIVE_AND_NEGATIVE_OK PG_VERSION={v} SHA={os.environ.get("GITHUB_SHA", "unknown")}', flush=True)
+            for expected, name in entries:
+                require(digest(root / name) == expected, 'P0_SOURCE_CHANGED_BEFORE_REPLAY')
+                print('REPLAY_START ' + name, flush=True)
+                sql('-f', str(root / name))
+                print('REPLAY_OK ' + name, flush=True)
+            for name in ['atlas-777-foundation-preflight.sql', 'atlas-777-people-real-dependencies.sql', 'atlas-777-privileged-function-contract.sql']:
+                sql('-f', str(root / 'tests/security' / name))
+            print('FOUNDATION_CATALOG_GATES_OK; 22_RPC_TRANSACTIONAL_CERTIFICATION_STILL_REQUIRED', flush=True)
+        finally:
+            pending_error = sys.exc_info()[0] is not None
+            try:
+                cli('stop', '--project-id', project, '--no-backup')
+            except Exception:
+                print('P0_NATIVE_STACK_CLEANUP_FAILED', file=sys.stderr)
+                if not pending_error:
+                    raise RuntimeError('P0_NATIVE_STACK_CLEANUP_FAILED') from None
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        # Never print credentials, JWT, local status JSON or auth responses.
+        marker = str(exc) if isinstance(exc, RuntimeError) and str(exc).startswith('P0_') else type(exc).__name__
+        print('P0_NATIVE_BOOTSTRAP_FAILED: ' + marker, file=sys.stderr)
+        sys.exit(1)

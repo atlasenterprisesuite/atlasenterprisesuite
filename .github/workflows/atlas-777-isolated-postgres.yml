@@ -20,7 +20,7 @@ permissions:
 jobs:
   isolated-postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -85,6 +85,9 @@ jobs:
           test "$result" -eq 3 || { echo 'P0_PEOPLE_GATE_UNEXPECTED_CLIENT_FAILURE'; exit 1; }
           grep -Fq 'P0_PEOPLE_REAL_MIGRATION_DEPENDENCIES_MISSING:' "$log_file" || { echo 'P0_PEOPLE_GATE_EXPECTED_DENIAL_MISSING'; exit 1; }
           echo 'NEGATIVE_PEOPLE_GATE_CONFIRMED: original People migration deliberately NOT executed without authentic foundation'
+      - name: Acquire official Supabase Auth and replay verified Foundation sources
+        run: python3 tests/security/atlas-777-native-bootstrap.py
+
       # Authentic Supabase Auth/ATLAS Identity bootstrap is not yet reconstructed.
       # Never run the original People migration or privileged-function contract
       # against missing foundations or replace them with permissive stubs.
