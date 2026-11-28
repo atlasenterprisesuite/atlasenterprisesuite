@@ -91,6 +91,28 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
     def snapshot():
         return query("SELECT md5(jsonb_build_array(" + ",".join(parts) + ")::text)")
 
+    # Genuine separate-tenant worker fixture, used only inside this disposable lab.
+    status, foreign = request('/rest/v1/rpc/people_create_worker', other_token,
+                              {'p_org_id':org_b,'p_full_name':'Synthetic scope fixture'})
+    check(status==200 and isinstance(foreign,str), 'SCOPE_FIXTURE')
+    foreign = str(uuid.UUID(foreign))
+    scope_cases = [
+        ('people_create_time_entry', {'p_worker_id':foreign,'p_work_date':'2026-06-02',
+                                     'p_clock_in':'2026-06-02T09:00:00Z','p_clock_out':'2026-06-02T10:00:00Z'}),
+        ('people_set_compensation', {'p_worker_id':foreign,'p_pay_type':'hourly','p_hourly_rate':20,
+                                     'p_annual_salary':None,'p_effective_from':'2026-06-02'}),
+        ('people_set_deduction', {'p_worker_id':foreign,'p_code':'SCOPE_LAB','p_label':'Synthetic',
+                                 'p_treatment':'posttax','p_calculation_type':'fixed','p_amount':10}),
+    ]
+    # Check effective database rejection, not just an HTTP status. No state may change.
+    for rpc, args in scope_cases:
+        before = snapshot()
+        status, obj = request('/rest/v1/rpc/' + rpc, token, dict(args,p_org_id=org_a))
+        check(status in (400,409) and isinstance(obj,dict) and obj.get('code')=='23503',
+              'WORKER_SCOPE_REJECTION_' + rpc)
+        check(snapshot()==before, 'WORKER_SCOPE_MUTATION_' + rpc)
+        print('FULL_RPC_WORKER_SCOPE_DENIED_OK ' + rpc, flush=True)
+
     tested = {}
     revocations = []
     def denied(name, actor, args, expected, label):
