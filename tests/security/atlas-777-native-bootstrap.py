@@ -236,7 +236,7 @@ enable_signup = false
                 source = root / 'supabase/migrations' / filename
                 require(source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(root), 'P0_DOMAIN_SOURCE_PATH')
                 raw = source.read_bytes()
-                blob = hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\\0' + raw).hexdigest()
+                blob = hashlib.sha1(b'blob ' + str(len(raw)).encode() + bytes(1) + raw).hexdigest()
                 require(blob == expected_blob, 'P0_DOMAIN_SOURCE_BLOB_MISMATCH')
                 print('DOMAIN_SOURCE_SHA256 ' + filename + ' ' + hashlib.sha256(raw).hexdigest(), flush=True)
                 sql('-1', '-f', str(source))
