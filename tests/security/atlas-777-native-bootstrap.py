@@ -248,6 +248,12 @@ enable_signup = false
                 require(blob == expected_blob, 'P0_DOMAIN_SOURCE_BLOB_MISMATCH')
                 print('DOMAIN_SOURCE_SHA256 ' + filename + ' ' + hashlib.sha256(raw).hexdigest(), flush=True)
                 sql('-1', '-f', str(source))
+            repair = root / 'tests/security/atlas-777-domain-scope-repair-candidate.sql'
+            require(repair.is_file() and not repair.is_symlink() and repair.resolve().is_relative_to(root), 'P0_DOMAIN_REPAIR_PATH')
+            repair_raw = repair.read_bytes()
+            require(hashlib.sha1(b'blob ' + str(len(repair_raw)).encode() + bytes(1) + repair_raw).hexdigest() == 'ad658278b84be4e45f42d553aa6bb9838aef7fb0', 'P0_DOMAIN_REPAIR_BLOB_MISMATCH')
+            print('DOMAIN_SCOPE_REPAIR_SHA256 ' + hashlib.sha256(repair_raw).hexdigest(), flush=True)
+            sql('-1', '-f', str(repair))
             # Verify catalog count, not the stale historical advisor total.
             count = sql('-Atqc', """SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                 WHERE n.nspname='public' AND p.prosecdef
