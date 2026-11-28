@@ -8,29 +8,41 @@ import { pathToFileURL } from 'node:url';
 // Existing Chrome/Playwright runner. All network access except the local preview
 // is intercepted. Synthetic HTTP identity responses test the actual UI gate,
 // not real Supabase Auth, JWT verification, RLS, GPS providers or production.
-const base = new URL(process.env.ATLAS_AUTOMOTIVE_BASE_URL || 'http://127.0.0.1:4173');
-assert.equal(base.origin, 'http://127.0.0.1:4173', 'Only the isolated CI preview is permitted');
-const modulePath = process.env.ATLAS_PLAYWRIGHT_MODULE;
-const { chromium } = await import(modulePath ? pathToFileURL(resolve(modulePath)).href : 'playwright');
 const output = resolve('.tmp/automotive-browser');
 await mkdir(output, { recursive: true });
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const testedSha = git('rev-parse', 'HEAD');
-const testedTree = git('rev-parse', 'HEAD^{tree}');
-const expectedHead = process.env.ATLAS_EXPECTED_HEAD || testedSha;
-assert.match(expectedHead, /^[a-f0-9]{40}$/);
-assert.ok(testedSha === expectedHead || git('show', '-s', '--format=%P', testedSha).split(' ').includes(expectedHead), 'Unexpected checkout');
 const results = [];
 const errors = [];
 const blockedRequests = [];
 const localWrites = [];
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--no-sandbox','--disable-dev-shm-usage'] });
+let base, browser, testedSha, testedTree, expectedHead, expectedTree;
+let stage = 'provenance';
+try {
+  testedSha = git('rev-parse', 'HEAD');
+  testedTree = git('rev-parse', 'HEAD^{tree}');
+  expectedHead = process.env.ATLAS_EXPECTED_HEAD || testedSha;
+  assert.match(expectedHead, /^[a-f0-9]{40}$/);
+  if (process.env.GITHUB_SHA) assert.equal(testedSha, process.env.GITHUB_SHA, 'Unexpected CI checkout SHA');
+  const parents = git('show', '-s', '--format=%P', testedSha).split(' ');
+  assert.ok(testedSha === expectedHead || parents.includes(expectedHead), 'Unexpected checkout: expected candidate must be HEAD or a direct merge parent');
+  expectedTree = git('rev-parse', expectedHead + '^{tree}');
+  assert.equal(testedTree, expectedTree, 'Integration tree differs from candidate; exact candidate verification required');
+  stage = 'browser-bootstrap';
+  base = new URL(process.env.ATLAS_AUTOMOTIVE_BASE_URL || 'http://127.0.0.1:4173');
+  assert.equal(base.origin, 'http://127.0.0.1:4173', 'Only the isolated CI preview is permitted');
+  const modulePath = process.env.ATLAS_PLAYWRIGHT_MODULE;
+  const { chromium } = await import(modulePath ? pathToFileURL(resolve(modulePath)).href : 'playwright');
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--no-sandbox','--disable-dev-shm-usage'] });
+} catch (error) {
+  await writeFile(resolve(output,'verification.json'), JSON.stringify({ok:false,stage,testedSha,testedTree,expectedHead,expectedTree,results,error:String(error)},null,2));
+  throw error;
+}
 let page;
 const token = 'ATLAS_E2E_SYNTHETIC_NOT_A_JWT';
 const fixtureOrigin = 'https://ggmanzcgtlrvqfoccgsh.supabase.co';
 const member = {org_id:'00000000-0000-4000-8000-000000000777',role:'member',status:'active',organizations:{id:'00000000-0000-4000-8000-000000000777',name:'CI synthetic organization',active:true}};
 const routePath = '/mobility/automotive';
-const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQCegBAAFsAPH6cDjBAAAAAElFTkSuQmCC','base64');
 const cors = {'access-control-allow-origin':base.origin,'access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'authorization,apikey,content-type,x-client-info'};
 let memberCalls=0;
 let loginCalls=0;
@@ -180,11 +192,11 @@ try {
   assert.equal(unexpectedFixtureRequests,0);
   assert.deepEqual(errors,[]);
   await allowed.context.close();
-  const report={ok:true,testedSha,testedTree,expectedHead,environment:'isolated Chrome local preview',identity:'synthetic intercepted HTTP; real Auth/RLS not certified',results,blockedRequests,errors,localWrites};
+  const report={ok:true,testedSha,testedTree,expectedHead,expectedTree,environment:'isolated Chrome local preview',identity:'synthetic intercepted HTTP; real Auth/RLS not certified',results,blockedRequests,errors,localWrites};
   await writeFile(resolve(output,'verification.json'),JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
 } catch(error) {
   await page?.screenshot({path:resolve(output,'failure.png'),fullPage:true}).catch(()=>{});
-  await writeFile(resolve(output,'verification.json'),JSON.stringify({ok:false,testedSha,testedTree,expectedHead,results,error:String(error),errors,blockedRequests,localWrites},null,2));
+  await writeFile(resolve(output,'verification.json'),JSON.stringify({ok:false,testedSha,testedTree,expectedHead,expectedTree,results,error:String(error),errors,blockedRequests,localWrites},null,2));
   throw error;
 } finally {await browser.close();}
