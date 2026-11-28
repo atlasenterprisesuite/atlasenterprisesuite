@@ -75,6 +75,14 @@ function claimFingerprint(item: AutomotiveClaim): string {
     item.source.publisher, item.source.url, item.source.section, item.source.checkedAt
   ]);
 }
+// The published catalogue is immutable at runtime, not only in TypeScript.
+for (const model of AUTOMOTIVE_MODELS) Object.freeze(model);
+Object.freeze(AUTOMOTIVE_MODELS);
+for (const item of AUTOMOTIVE_CLAIMS) {
+  Object.freeze(item.source);
+  Object.freeze(item);
+}
+Object.freeze(AUTOMOTIVE_CLAIMS);
 const APPROVED_CLAIM_KEYS = new Set(AUTOMOTIVE_CLAIMS.map(claimFingerprint));
 
 const UNITS: Record<AutomotiveClaimKey, string> = {
@@ -108,8 +116,15 @@ export function resolveAutomotiveClaim(
     item.value > 0 && isTrustedSource(item.source, now) &&
     APPROVED_CLAIM_KEYS.has(claimFingerprint(item))
   );
-  const values = [...new Set(valid.map((item) => item.value))].sort((a, b) => a - b);
-  const sources = valid.map((item) => item.source);
+  const unique = [...new Map(valid.map(item => [claimFingerprint(item), item])).values()];
+  const supplied = new Set(unique.map(claimFingerprint));
+  const required = AUTOMOTIVE_CLAIMS.filter(item => item.modelId === modelId && item.key === key);
+  if (required.length === 0 || required.some(item => !supplied.has(claimFingerprint(item)))) {
+    return { status: 'unverified', values: [], sources: [] };
+  }
+  const ordered = unique.sort((a, b) => a.value - b.value);
+  const values = [...new Set(ordered.map((item) => item.value))];
+  const sources = ordered.map((item) => ({ ...item.source }));
   return {
     status: values.length === 0 ? 'unverified' : values.length > 1 ? 'conflict' : 'verified',
     values,

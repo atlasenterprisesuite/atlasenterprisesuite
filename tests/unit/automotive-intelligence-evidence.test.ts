@@ -79,3 +79,34 @@ describe('Automotive dossier reconciliation', () => {
     expect(buildAutomotiveDossier('mclaren-750s-spider', now)!.claims[0].sources[0].url).toContain('cars.mclaren.com');
   });
 });
+
+describe('RUN 018 — canonical evidence integrity regression', () => {
+  const now = new Date('2026-11-28T13:00:00Z');
+  const modelId = 'mclaren-720s-spider';
+  const key = 'zero_to_100_seconds' as const;
+  it('does not certify a conflict when a known contradictory record is omitted', () => {
+    const subset = AUTOMOTIVE_CLAIMS.filter(x => !(x.modelId === modelId && x.key === key && x.value === 2.9));
+    expect(resolveAutomotiveClaim(subset, modelId, key, now)).toEqual({ status:'unverified', values:[], sources:[] });
+  });
+  it('returns defensive copies of canonical claim sources', () => {
+    const r = resolveAutomotiveClaim(AUTOMOTIVE_CLAIMS, modelId, key, now);
+    const original = r.sources[0].url;
+    r.sources[0].url = 'https://example.invalid';
+    expect(resolveAutomotiveClaim(AUTOMOTIVE_CLAIMS, modelId, key, now).sources[0].url).toBe(original);
+  });
+  it('freezes model metadata and canonical claim sources at runtime', () => {
+    expect(Object.isFrozen(AUTOMOTIVE_MODELS)).toBe(true);
+    expect(Object.isFrozen(AUTOMOTIVE_MODELS[0])).toBe(true);
+    expect(Object.isFrozen(AUTOMOTIVE_CLAIMS)).toBe(true);
+    expect(Object.isFrozen(AUTOMOTIVE_CLAIMS[0])).toBe(true);
+    expect(Object.isFrozen(AUTOMOTIVE_CLAIMS[0].source)).toBe(true);
+    expect(Reflect.set(AUTOMOTIVE_MODELS[0], 'name', 'tampered')).toBe(false);
+    expect(buildAutomotiveDossier(modelId, now)?.model.name).toBe('720S Spider');
+  });
+  it('deduplicates repeated records without dropping the known conflict', () => {
+    const r = resolveAutomotiveClaim([...AUTOMOTIVE_CLAIMS, ...AUTOMOTIVE_CLAIMS], modelId, key, now);
+    expect(r.status).toBe('conflict');
+    expect(r.values).toEqual([2.8, 2.9]);
+    expect(r.sources).toHaveLength(2);
+  });
+});
