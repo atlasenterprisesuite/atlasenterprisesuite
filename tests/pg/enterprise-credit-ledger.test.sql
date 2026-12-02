@@ -116,7 +116,7 @@ update public.organization_members set status='revoked'
  where org_id='00000000-0000-4000-8000-000000000001'
    and user_id='00000000-0000-4000-8000-000000000101';
 set role service_role;
-do $
+do $$
 declare pending uuid; operator uuid := '00000000-0000-4000-8000-000000000102';
 begin
  begin
@@ -150,6 +150,6 @@ begin
    raise exception 'revocation cleanup balance P0';
  end if;
 end;
-$;
+$$;
 reset role;
 select 'enterprise-credit-ledger-pg17-pass' as verdict;
