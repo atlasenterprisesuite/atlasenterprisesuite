@@ -4,6 +4,19 @@
 -- Credits are internal usage units, NOT cash, payments or provider authorization.
 -- No user-facing Data API access. The authenticated atlas-execution Edge server
 -- is the only approved caller. Every mutating operation is atomic.
+-- PostgreSQL 17 FOR SHARE requires UPDATE privilege on at least one column.
+-- Fail closed if the canonical service-role grants are insufficient. Do NOT
+-- expand anon/authenticated grants or silently modify existing domain ACLs.
+do $
+begin
+  if not has_column_privilege('service_role', 'public.organization_members', 'status', 'UPDATE')
+     or not has_column_privilege('service_role', 'public.execution_tasks', 'id', 'UPDATE')
+     or not has_column_privilege('service_role', 'public.execution_evidence', 'verified', 'UPDATE') then
+    raise exception 'P0_ENTERPRISE_CANONICAL_ROW_LOCK_GRANT_REQUIRED' using errcode = '42501';
+  end if;
+end;
+$;
+
 create table if not exists public.atlas_enterprise_credit_accounts (
   org_id uuid not null references public.organizations(id) on delete restrict,
   user_id uuid not null references auth.users(id) on delete restrict,

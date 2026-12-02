@@ -24,6 +24,11 @@ grant usage on schema public to service_role, authenticated, anon;
 grant usage on schema auth to service_role;
 grant select on public.organization_members, public.execution_tasks,
   public.execution_evidence to service_role;
+-- FOR SHARE also requires column UPDATE privilege in PostgreSQL 17.
+-- Only the synthetic server role receives this; never anon/authenticated.
+grant update(status) on public.organization_members to service_role;
+grant update(id) on public.execution_tasks to service_role;
+grant update(verified) on public.execution_evidence to service_role;
 insert into auth.users(id) values
  ('00000000-0000-4000-8000-000000000101'),
  ('00000000-0000-4000-8000-000000000102'),

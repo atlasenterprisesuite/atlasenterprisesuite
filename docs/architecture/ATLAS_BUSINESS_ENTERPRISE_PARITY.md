@@ -152,6 +152,23 @@ adapter is wired in this increment.**
 **P0 release decision: NO-GO**. The synthetic PG17 PASS must not be treated
 as proof that users can spend credits or that the system is deployed.
 
+### RUN 004 — isolated PG17 row-lock ACL repair (2026-12-02)
+
+The previous exact-head PG17 run 45817263069 failed because PostgreSQL 17
+requires an UPDATE privilege on at least one column of tables selected using
+FOR SHARE, even when the SELECT does not write rows. The canonical server role
+in the disposable fixture initially had SELECT only. PostgreSQL 17 docs:
+https://www.postgresql.org/docs/17/sql-select.html
+
+This RUN adds narrowly scoped UPDATE(column) **only to the disposable CI
+service_role fixture**, corrects a malformed dollar-quoted block in the
+negative/revocation SQL test, and adds a **preflight failure guard** to the
+candidate schema. The preflight rejects deployment if canonical service-role
+UPDATE privileges are missing; it NEVER grants them in production, and never
+widens anon/authenticated permissions. Production ACL remediation must be
+reviewed against Foundation #974 before migration/deploy. It is not certified
+until new exact-head PG17 and all release checks pass.
+
 ## Next increments and acceptance
 
 1. **P0:** Inspect the existing Supabase execution and identity tables/RLS; identify
