@@ -1,0 +1,13 @@
+.git
+node_modules
+**/node_modules
+apps/web/dist
+apps/web/node_modules
+**/dist
+**/coverage
+**/*.test.*
+**/*.spec.*
+.env
+.env.*
+*.log
+.DS_Store

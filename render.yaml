@@ -1,0 +1,28 @@
+# Render blueprint for the ATLAS orchestrator (apps/atlas-orchestrator).
+# Create the service from this repo: Render reads this file and provisions
+# the web service. Secrets are set in the Render dashboard, never here.
+services:
+  - type: web
+    name: atlas-orchestrator
+    env: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ATLAS_PERSISTENCE_MODE
+        value: supabase
+      # Set these in the Render dashboard (sync: false = never in this file):
+      # PORT (Render sets it automatically)
+      # ATLAS_TENANT_ID
+      # ATLAS_ORGANIZATION_ID
+      # ATLAS_PUBLIC_ORCHESTRATOR_URL (https://<service>.onrender.com)
+      # SUPABASE_URL
+      # SUPABASE_SERVICE_ROLE_KEY
+      # ATLAS_ORCHESTRATOR_PERSISTENCE_TOKEN
+      # ATLAS_MCP_GEMINI_TOKEN (read actor)
+      # ATLAS_MCP_OPENAI_TOKEN (read actor)
+      # ATLAS_MCP_COPILOT_TOKEN (read actor)
+      # ..._WRITE_TOKEN variants only if write actors are needed
