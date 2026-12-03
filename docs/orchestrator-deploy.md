@@ -51,7 +51,9 @@ comparación con variables de entorno (ver `apps/atlas-orchestrator/src/runtime/
 ## Render
 
 1. En Render: New → Web Service → el repo, rama con este cambio. Render lee `render.yaml`.
-2. El servicio usa el `Dockerfile` (`env: docker`), plan `starter` o superior.
+2. El servicio usa el `Dockerfile` (`env: docker`), plan `free` (el
+   `starter` pedía pago al crear por Blueprint; el servicio manual se
+   creó en Free).
 3. Environment → añade las variables de la tabla (Render asigna `PORT`).
 4. Health check: `/healthz` (ya en `render.yaml`).
 5. Deploy. `autoDeploy` está en `false` a propósito: los despliegues se lanzan a mano hasta que el primero se verifique.

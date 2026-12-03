@@ -6,7 +6,7 @@ services:
     name: atlas-orchestrator
     env: docker
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     healthCheckPath: /healthz
     autoDeploy: false
     envVars:
