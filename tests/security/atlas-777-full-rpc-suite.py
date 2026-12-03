@@ -252,4 +252,25 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
     if bad:
         print('FULL_RPC_DOMAIN_TABLE_ACL_REVIEW_REQUIRED ' + bad, flush=True)
     check(not bad, 'DOMAIN_TABLE_ACL')
+    # D019: explicit effective privileges, 16 tables x 2 roles x 7 privileges.
+    # Missing tables, disabled RLS or unexpected grants fail closed.
+    acl_count = query("""
+        WITH expected_tables(table_name) AS (
+          SELECT unnest(ARRAY[""" + tables + """]::text[])
+        ), roles(role_name) AS (VALUES ('anon'),('authenticated')),
+        privileges(privilege_name) AS (
+          VALUES ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),
+                 ('TRUNCATE'),('REFERENCES'),('TRIGGER')
+        )
+        SELECT count(*) FROM expected_tables t
+        CROSS JOIN roles r CROSS JOIN privileges p
+        LEFT JOIN pg_namespace n ON n.nspname='public'
+        LEFT JOIN pg_class c ON c.relnamespace=n.oid
+          AND c.relname=t.table_name AND c.relkind IN ('r','p')
+        WHERE c.oid IS NOT NULL AND c.relrowsecurity
+          AND has_table_privilege(r.role_name,c.oid,p.privilege_name)
+            = (r.role_name='authenticated' AND p.privilege_name='SELECT')
+        """)
+    check(acl_count == '224', 'DOMAIN_TABLE_ACL_MATRIX_' + acl_count)
+    print('FULL_RPC_DOMAIN_TABLE_ACL_MATRIX_OK=224/224', flush=True)
     print('FULL_RPC_22_COMMITTED_REVOCATION_AND_CATALOG_OK; FULL_CONCURRENCY_AND_INTEGRATION_REMAIN_OPEN', flush=True)

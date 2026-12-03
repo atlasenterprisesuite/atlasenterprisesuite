@@ -62,3 +62,8 @@ end $$;
 -- CREATE OR REPLACE preserves the existing ACL; reassert no anonymous access.
 revoke all on function public.payroll_upsert_line(uuid,uuid,uuid,numeric,numeric,numeric,numeric,numeric,numeric,numeric,numeric) from public,anon;
 grant execute on function public.payroll_upsert_line(uuid,uuid,uuid,numeric,numeric,numeric,numeric,numeric,numeric,numeric,numeric) to authenticated;
+
+-- D019 reconstructed lab-only ACL closure; original recovered bytes unavailable.
+-- Match the existing federal-tax least-privilege pattern, preserve owner/service ACL.
+REVOKE ALL PRIVILEGES ON TABLE public.care_caregivers, public.care_people, public.care_plans, public.care_time_entries FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.care_caregivers, public.care_people, public.care_plans, public.care_time_entries TO authenticated;
