@@ -8,6 +8,7 @@ const truthStatus = readFileSync('apps/web/src/modules/cloud/truthStatus.ts', 'u
 const nextLevel = readFileSync('apps/web/src/modules/cloud/AtlasCloudNextLevel.tsx', 'utf8');
 const main = readFileSync('apps/web/src/main.tsx', 'utf8');
 const backend = readFileSync('supabase/functions/atlas-observability/index.ts', 'utf8');
+const sharedBackend = readFileSync('supabase/functions/_shared/atlas-cloud-api.ts', 'utf8');
 
 describe('ATLAS Cloud routing and product boundaries', () => {
   it('registers Atlas Cloud as a first-class module', () => {
@@ -33,7 +34,7 @@ describe('ATLAS Cloud routing and product boundaries', () => {
   });
 
   it('routes the next-level control surfaces behind Atlas identity', () => {
-    for (const route of ['/cloud/api-explorer', '/cloud/observability', '/cloud/resources']) {
+    for (const route of ['/cloud/api-explorer', '/cloud/api-keys', '/cloud/observability', '/cloud/resources']) {
       expect(routes).toContain(route);
     }
     expect(nextLevel).toContain('ATLAS Cloud · Developer Control');
@@ -49,10 +50,10 @@ describe('ATLAS Cloud routing and product boundaries', () => {
     expect(backend).toContain("api==='cloud-project'");
     expect(backend).toContain("api==='cloud-project-create'");
     expect(backend).toContain("api==='cloud-observability'");
-    expect(backend).toContain("requirePermission(ctx,'projects.read')");
-    expect(backend).toContain("requirePermission(ctx,'projects.write')");
-    expect(backend).toContain("org_id=eq.");
-    expect(backend).toContain("duplicated_registry_created:false");
+    expect(sharedBackend).toContain("requirePermission(ctx,'projects.read')");
+    expect(sharedBackend).toContain("requirePermission(ctx,'projects.write')");
+    expect(sharedBackend).toContain("org_id=eq.");
+    expect(sharedBackend).toContain("duplicated_registry_created:false");
   });
 
   it('normalizes service readiness into the approved evidence-backed truth states', () => {
