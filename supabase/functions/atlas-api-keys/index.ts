@@ -26,6 +26,7 @@ import {
   generateApiKey,
   hashApiKey,
   publicKeySummary,
+  requiredPermissionsForScopes,
   type AtlasApiKeyRecord
 } from '../_shared/atlas-api-keys.ts';
 import { getServerSecret } from '../_shared/server-secret-store.ts';
@@ -108,6 +109,12 @@ Deno.serve(async (req: Request) => {
       const name = String(body?.name ?? '').trim();
       if (!name || name.length > 160) throw fail('invalid_name', 422);
       const scopes = cleanScopes(body?.scopes);
+      // PR #1169: a key may only carry scopes the caller's own permissions
+      // cover. The INSERT RLS policy enforces the same mapping; this check
+      // fails fast with permission_denied instead of an opaque create error.
+      for (const code of requiredPermissionsForScopes(scopes)) {
+        await requirePermission(ctx, code);
+      }
       const expiresAt = body?.expires_at ? String(body.expires_at).trim() : null;
       if (expiresAt && Number.isNaN(Date.parse(expiresAt))) throw fail('invalid_expires_at', 422);
       const { secret, prefix, lastFour } = generateApiKey();

@@ -11,6 +11,7 @@ import {
   mintApiKeyRoleJwt,
   parseApiKeyPrefix,
   publicKeySummary,
+  requiredPermissionsForScopes,
   timingSafeEqual,
   verifyApiKeyRecord,
   type AtlasApiKeyRecord
@@ -116,6 +117,26 @@ describe('ATLAS Cloud API keys', () => {
     expect(apiKeyHasPermission(key, 'incidents.read')).toBe(true);
     expect(apiKeyHasPermission(key, 'projects.write')).toBe(false);
     expect(apiKeyHasPermission(key, 'audit.read')).toBe(false);
+  });
+
+  it('lists the permissions a caller must hold to request a set of scopes (PR #1169)', () => {
+    // cloud.observability.read needs both observability.read and incidents.read.
+    expect(requiredPermissionsForScopes(['cloud.observability.read']).sort()).toEqual([
+      'incidents.read',
+      'observability.read'
+    ]);
+    // The resource/project/domain scopes all map to projects.read, deduplicated.
+    expect(requiredPermissionsForScopes([
+      'cloud.resources.read',
+      'cloud.project.read',
+      'cloud.domain.verify'
+    ])).toEqual(['projects.read']);
+    expect(requiredPermissionsForScopes([
+      'cloud.resources.read',
+      'cloud.observability.read'
+    ]).sort()).toEqual(['incidents.read', 'observability.read', 'projects.read']);
+    expect(requiredPermissionsForScopes([])).toEqual([]);
+    expect(requiredPermissionsForScopes(['not.a.scope'])).toEqual([]);
   });
 
   it('publishes summaries without the secret or the hash, with a derived status', async () => {

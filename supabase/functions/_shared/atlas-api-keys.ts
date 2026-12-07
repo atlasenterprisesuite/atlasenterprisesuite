@@ -27,6 +27,20 @@ export const ATLAS_API_KEY_SCOPE_PERMISSIONS: Record<AtlasApiKeyScope, string[]>
   'cloud.domain.verify': ['projects.read']
 };
 
+// PR #1169: the permission codes a caller must hold to request these scopes.
+// The INSERT RLS policy enforces the same mapping in the database; the
+// atlas-api-keys Edge Function checks it up front so a denied scope fails
+// fast with permission_denied instead of an opaque key_create_failed.
+export function requiredPermissionsForScopes(scopes: string[]): string[] {
+  const required = new Set<string>();
+  for (const scope of scopes) {
+    for (const code of (ATLAS_API_KEY_SCOPE_PERMISSIONS as Record<string, string[]>)[scope] ?? []) {
+      required.add(code);
+    }
+  }
+  return [...required];
+}
+
 export interface AtlasApiKeyRecord {
   id: string;
   org_id: string;
