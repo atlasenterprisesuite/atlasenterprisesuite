@@ -1,4 +1,5 @@
 import { verifyDnsTxt } from '../../../packages/execution/src/dns-verification.ts';
+import { enqueueKickoffRun, normalizeProjectType } from '../_shared/atlas-kickoff.ts';
 const U='https://ggmanzcgtlrvqfoccgsh.supabase.co';
 const K='sb_publishable_wicVjdsduxa5FAnRW9k0Lw_HxtBW72d';
 const SELF='/functions/v1/atlas-observability';
@@ -182,17 +183,56 @@ async function cloudProjectCreate(ctx:any,req:Request){
   if(!['low','medium','high','critical'].includes(priority))throw fail('invalid_priority',422);
   const startDate=cleanText(body?.start_date,10)||null;
   const dueDate=cleanText(body?.due_date,10)||null;
-  const created=await request('/rest/v1/projects?select=id,name,description,status,priority,start_date,due_date,updated_at',ctx.auth,{
+  const projectType=normalizeProjectType(body?.project_type);
+  const projectPayload:any={org_id:ctx.orgId,name,description:description||null,status:'planned',priority,start_date:startDate,due_date:dueDate,created_by:ctx.userId,project_type:projectType};
+  let created=await request('/rest/v1/projects?select=id,name,description,status,priority,start_date,due_date,updated_at',ctx.auth,{
     method:'POST',
     headers:{prefer:'return=representation'},
-    body:JSON.stringify({org_id:ctx.orgId,name,description:description||null,status:'planned',priority,start_date:startDate,due_date:dueDate,created_by:ctx.userId})
+    body:JSON.stringify(projectPayload)
   });
+  let effectiveProjectType=projectType;
+  if(!created.r.ok&&/project_type/i.test(JSON.stringify(created.data||''))){
+    // The live projects table may not have project_type yet (the kick-off
+    // migration adds it defensively). Retry without the column so project
+    // creation never fails because of the kick-off feature.
+    delete projectPayload.project_type;
+    effectiveProjectType='general';
+    created=await request('/rest/v1/projects?select=id,name,description,status,priority,start_date,due_date,updated_at',ctx.auth,{
+      method:'POST',
+      headers:{prefer:'return=representation'},
+      body:JSON.stringify(projectPayload)
+    });
+  }
   if(!created.r.ok){
     if(created.r.status===401||created.r.status===403)throw fail('project_write_permission_required',403);
     throw fail('project_create_failed',422);
   }
   const row=Array.isArray(created.data)?created.data[0]:created.data;
-  return {ok:true,project:row};
+  // Best-effort kick-off enqueue: it never blocks or fails project creation.
+  let kickoff:{ok:boolean;runId:string|null;invoked:boolean;error?:string}={ok:false,runId:null,invoked:false,error:'kickoff_enqueue_failed'};
+  try{
+    kickoff=await enqueueKickoffRun({
+      request,
+      auth:ctx.auth,
+      orgId:ctx.orgId,
+      projectId:String(row?.id||''),
+      projectName:name,
+      projectType:effectiveProjectType,
+      userId:ctx.userId,
+      invokeWorker:(runId)=>{
+        const runtime=(globalThis as any).EdgeRuntime;
+        const invoke=fetch(`${U}/functions/v1/atlas-project-kickoff`,{
+          method:'POST',
+          headers:{'content-type':'application/json','authorization':ctx.auth,'x-atlas-org-id':ctx.orgId},
+          body:JSON.stringify({operation:'run',run_id:runId})
+        }).catch(()=>{});
+        if(runtime&&typeof runtime.waitUntil==='function')runtime.waitUntil(invoke);
+      }
+    });
+  }catch{
+    kickoff={ok:false,runId:null,invoked:false,error:'kickoff_enqueue_failed'};
+  }
+  return {ok:true,project:row,kickoff:{enqueued:kickoff.ok,run_id:kickoff.runId,invoked:kickoff.invoked,error:kickoff.error||null}};
 }
 
 function page(){return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#020711"><title>ATLAS Observability</title><style>:root{color-scheme:dark;--b:#020711;--p:#071727;--l:#2b8fc055;--c:#54d8ff;--t:#f1f8ff;--m:#91abc0;--ok:#54e3a4;--bad:#ff8395;--warn:#ffd477}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#0a436866,transparent 30%),var(--b);color:var(--t);font-family:Inter,system-ui,sans-serif}nav{display:flex;gap:14px;padding:13px 18px;border-bottom:1px solid var(--l);background:#020b15ef;position:sticky;top:0}a{color:#d8eaf6;text-decoration:none}.brand{font-weight:900;letter-spacing:.12em}.brand span{color:var(--c)}main{max-width:1360px;margin:auto;padding:18px 12px}.card{border:1px solid var(--l);border-radius:18px;background:linear-gradient(145deg,#081b2d,#03101c);padding:15px;margin-bottom:12px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.kpi{border:1px solid var(--l);border-radius:13px;padding:12px;background:#03101c}.muted{color:var(--m)}.row{display:flex;gap:8px;flex-wrap:wrap}select,input,button{font:inherit;border:1px solid var(--l);border-radius:9px;padding:9px;background:#03101c;color:white}button{cursor:pointer}.table{overflow:auto}.item{display:grid;grid-template-columns:80px 120px 1fr 150px 170px;gap:8px;padding:10px;border-bottom:1px solid #173047;cursor:pointer}.pill{display:inline-block;border:1px solid var(--l);border-radius:999px;padding:4px 7px;font-size:.75rem}.P0,.P1{color:var(--bad)}.P2{color:var(--warn)}.P3{color:var(--ok)}pre{white-space:pre-wrap;word-break:break-word;background:#020b15;border:1px solid var(--l);border-radius:10px;padding:10px}.hidden{display:none}@media(max-width:850px){.grid{grid-template-columns:1fr 1fr}.item{grid-template-columns:70px 90px 1fr}}@media(max-width:520px){.grid{grid-template-columns:1fr}}</style></head><body><nav><a class="brand" href="${LIVE}#/dashboard">ATLAS <span>OBSERVABILITY</span></a><a href="/functions/v1/atlas-governance">Governance</a><a href="/functions/v1/atlas-auth">Identity</a></nav><main><div class="card"><h1>Observability & Incident Response</h1><p class="muted">Verified incidents, runtime evidence and sanitized telemetry.</p><div id="state" class="muted">Checking ATLAS session…</div></div><div class="grid"><div class="kpi"><span class="muted">Open P0 / P1</span><h2 id="critical">—</h2></div><div class="kpi"><span class="muted">Open P2 / P3</span><h2 id="noncritical">—</h2></div><div class="kpi"><span class="muted">Last verification</span><h2 id="verification">—</h2></div><div class="kpi"><span class="muted">Telemetry 30m</span><h2 id="telemetry">—</h2></div></div><div class="card"><div class="row"><select id="sev"><option value="">All severities</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select><select id="stat"><option value="">All statuses</option><option>detected</option><option>triaging</option><option>awaiting_approval</option><option>mitigating</option><option>monitoring</option><option>blocked</option><option>resolved</option></select><input id="svc" placeholder="Service"><button id="refresh">Refresh</button></div></div><div class="card table"><div id="incidents" class="muted">Loading…</div></div><div id="detailCard" class="card hidden"><h2>Incident detail</h2><div id="detail"></div></div></main><script>const SELF=${JSON.stringify(SELF)},LIVE=${JSON.stringify(LIVE)},$=id=>document.getElementById(id),tok=()=>localStorage.atlas_access_token||'',org=()=>localStorage.atlas_org_id||'';function H(){const h={'authorization':'Bearer '+tok()};if(org())h['x-atlas-org-id']=org();return h}const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));async function api(q){const r=await fetch(SELF+'?api='+q,{headers:H(),cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'request_failed');return d}async function loadSummary(){const d=await api('summary');state.textContent='Operational observability · '+d.posture;critical.textContent=(d.incidents.P0||0)+' / '+(d.incidents.P1||0);noncritical.textContent=(d.incidents.P2||0)+' / '+(d.incidents.P3||0);const vals=Object.values(d.latest_verifications||{});verification.textContent=vals.length?String(vals[0].status||'unknown'):'—';telemetry.textContent=(d.telemetry.traces||0)+' traces · '+(d.telemetry.metrics||0)+' metrics'}async function loadIncidents(){const q=new URLSearchParams({api:'incidents',limit:'100'});if(sev.value)q.set('severity',sev.value);if(stat.value)q.set('status',stat.value);if(svc.value.trim())q.set('service',svc.value.trim());const r=await fetch(SELF+'?'+q.toString(),{headers:H(),cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'request_failed');incidents.innerHTML=(d.incidents||[]).length?d.incidents.map(i=>'<div class="item" data-id="'+esc(i.id)+'"><b class="'+esc(i.severity)+'">'+esc(i.severity)+'</b><span>'+esc(i.status)+'</span><b>'+esc(i.service)+'</b><span>'+esc(i.error_code||'—')+'</span><span>'+esc(i.last_seen_at)+'</span></div>').join(''):'No incidents visible.';document.querySelectorAll('.item').forEach(x=>x.onclick=()=>showDetail(x.dataset.id))}async function showDetail(id){const d=await api('incident&id='+encodeURIComponent(id));detailCard.classList.remove('hidden');detail.innerHTML='<p><b>'+esc(d.incident.severity)+' · '+esc(d.incident.service)+'</b></p><p>'+esc(d.incident.title)+'</p><p class="muted">'+esc(d.incident.status)+' · '+esc(d.incident.error_code||'no error code')+'</p><h3>Timeline</h3>'+(d.timeline||[]).map(x=>'<div><span class="pill">'+esc(x.event_type)+'</span> '+esc(x.occurred_at)+'</div>').join('')}async function load(){if(!tok()){state.innerHTML='Sign in through <a href="'+LIVE+'#/login">ATLAS Live</a> to view operational data.';incidents.textContent='Authentication required.';return}try{await Promise.all([loadSummary(),loadIncidents()])}catch(e){state.textContent=e.message}}refresh.onclick=load;sev.onchange=loadIncidents;stat.onchange=loadIncidents;svc.onchange=loadIncidents;load();</script></body></html>`}

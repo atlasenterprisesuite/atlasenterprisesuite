@@ -39,3 +39,8 @@ verify_jwt = true
 [functions.atlas-crm-salesforce]
 verify_jwt = false
 
+[functions.atlas-project-kickoff]
+verify_jwt = false
+
+[functions.atlas-kickoff-admin]
+verify_jwt = true
