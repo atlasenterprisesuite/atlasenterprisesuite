@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ATLAS_MODULES } from '../registry';
 import { AtlasCloudApiExplorer, AtlasCloudObservability, AtlasCloudResourceManager } from './AtlasCloudNextLevel';
+import { AtlasKickoffAutomation } from './AtlasKickoffAutomation';
 import { AtlasCloudApiKeys } from './AtlasCloudApiKeys';
 import { AtlasCloudProductionVerification } from './AtlasCloudProductionVerification';
 import { AtlasRuntimeIntegrityPage } from './AtlasRuntimeIntegrityPage';
@@ -253,6 +254,10 @@ function ConsoleHome() {
           <span>Resources</span><strong>Resource Manager</strong>
           <p>Manage organization projects and inspect the canonical ATLAS service registry.</p>
         </Link>
+        <Link to="/cloud/kickoff">
+          <span>Automation</span><strong>Project Kick-off</strong>
+          <p>Duplicate the default template set into each new project folder automatically.</p>
+        </Link>
         <Link to="/cloud/domains">
           <span>Network</span><strong>Domains & DNS</strong>
           <p>Verify public DNS evidence while provider mutations remain fail-closed.</p>
@@ -336,6 +341,7 @@ export function AtlasCloudRoutes() {
   if (pathname === '/cloud/observability') return <AtlasCloudObservability />;
   if (pathname === '/cloud/runtime-integrity') return <AtlasRuntimeIntegrityPage />;
   if (pathname === '/cloud/resources') return <AtlasCloudResourceManager />;
+  if (pathname === '/cloud/kickoff') return <AtlasKickoffAutomation />;
   if (pathname === '/cloud/domains') return <AtlasCloudDomains />;
   if (pathname === '/cloud/service-graph') return <AtlasCloudServiceGraph />;
   if (pathname === '/cloud/releases') return <AtlasCloudReleaseCenter />;
