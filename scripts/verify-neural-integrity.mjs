@@ -119,7 +119,13 @@ export function evaluateNeuralIntegrity() {
     'SUPABASE_SERVICE_ROLE_KEY',
   ]) &&
     includesAll(readiness, ['!persistence.durable', 'persistence_not_durable']) &&
-    http.includes('createAtlasRuntime({ persistence: resolvePersistence(process.env) })');
+    // Persistence is resolved once from env and shared by the runtime, the
+    // intelligence service and the policy-denial audit writer (http.ts).
+    includesAll(http, [
+      'const persistence = resolvePersistence(process.env)',
+      'createAtlasRuntime({',
+      'operations: createIntelligenceService({',
+    ]);
 
   const app = read('apps/web/src/App.tsx');
   const resolver = read('apps/web/src/extensions/resolveAtlasExtension.tsx');

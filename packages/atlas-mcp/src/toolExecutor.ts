@@ -2,6 +2,7 @@ import { evaluateCompletionReadiness, type AtlasOrchestrator, type PersistencePo
 import { authorize, type AtlasActor } from '../../governance/src';
 import type { AtlasTask, AtlasTaskState } from '../../task-protocol/src';
 import { toolPermission, type AtlasToolId } from './toolIds';
+import { actorPolicyAllows, DEFAULT_ACTOR_POLICIES, type AtlasActorPolicy } from './actorPolicies';
 
 export type TestKind = 'unit' | 'integration' | 'typecheck' | 'build';
 
@@ -23,6 +24,15 @@ export interface AtlasMcpOperations {
   runFixedCommand?: (command: string, actor: AtlasActor) => Promise<unknown>;
   createPr?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
   verifyCi?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  intelligenceAsk?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  intelligenceCouncil?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  intelligenceProviders?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+}
+
+export interface AtlasPolicyDenial {
+  actor: AtlasActor;
+  toolId: AtlasToolId;
+  reason: string;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -41,12 +51,16 @@ export class ToolExecutor {
     orchestrator: AtlasOrchestrator;
     persistence: PersistencePort;
     operations?: AtlasMcpOperations;
+    actorPolicies?: Record<string, AtlasActorPolicy>;
+    onPolicyDenial?: (denial: AtlasPolicyDenial) => void | Promise<void>;
   };
 
   constructor(options: {
     orchestrator: AtlasOrchestrator;
     persistence: PersistencePort;
     operations?: AtlasMcpOperations;
+    actorPolicies?: Record<string, AtlasActorPolicy>;
+    onPolicyDenial?: (denial: AtlasPolicyDenial) => void | Promise<void>;
   }) {
     this.options = options;
   }
@@ -54,6 +68,12 @@ export class ToolExecutor {
   async execute(toolId: AtlasToolId, rawArgs: unknown, actor: AtlasActor): Promise<unknown> {
     const decision = authorize(actor, toolPermission[toolId], actor.scope);
     if (!decision.allowed) throw new Error(`ATLAS tool denied: ${decision.reason}`);
+    const policies = this.options.actorPolicies ?? DEFAULT_ACTOR_POLICIES;
+    if (!actorPolicyAllows(actor, toolId, policies)) {
+      const denial: AtlasPolicyDenial = { actor, toolId, reason: 'actor_policy_denied' };
+      await this.options.onPolicyDenial?.(denial);
+      throw new Error(`ATLAS tool denied by actor policy: ${toolId}`);
+    }
     const args = record(rawArgs);
 
     switch (toolId) {
@@ -109,6 +129,21 @@ export class ToolExecutor {
         return this.options.orchestrator.requestDeployment(actor.scope, requiredString(args, 'taskId'), actor);
       case 'atlas.audit.read':
         return this.options.persistence.listEvents(actor.scope, requiredString(args, 'taskId'));
+      case 'atlas.intelligence.ask': {
+        const operation = this.options.operations?.intelligenceAsk;
+        if (!operation) throw new Error('ATLAS intelligence adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.intelligence.council': {
+        const operation = this.options.operations?.intelligenceCouncil;
+        if (!operation) throw new Error('ATLAS intelligence adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.intelligence.providers': {
+        const operation = this.options.operations?.intelligenceProviders;
+        if (!operation) throw new Error('ATLAS intelligence adapter is not configured');
+        return operation(args, actor);
+      }
       case 'atlas.task.claim':
       case 'atlas.agent.respond':
       case 'atlas.review.request':

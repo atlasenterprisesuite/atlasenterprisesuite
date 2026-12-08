@@ -1,7 +1,8 @@
 import type { AtlasAgentDefinition } from './types';
 
 const readTools = ['atlas.task.read', 'atlas.repo.inspect', 'atlas.ci.verify', 'atlas.audit.read'];
-const writeTools = [...readTools, 'atlas.code.propose', 'atlas.test.run', 'atlas.pr.create'];
+const intelligenceTools = ['atlas.intelligence.ask', 'atlas.intelligence.council', 'atlas.intelligence.providers'];
+const writeTools = [...readTools, 'atlas.code.propose', 'atlas.test.run', 'atlas.pr.create', ...intelligenceTools];
 const allWorkStates = ['planning', 'implementation', 'review', 'qa', 'ci'] as const;
 
 export const defaultAgents: AtlasAgentDefinition[] = [
@@ -22,22 +23,22 @@ export const defaultAgents: AtlasAgentDefinition[] = [
   {
     id: 'atlas-openai-engineer', providerId: 'openai', role: 'Implementation',
     capabilities: ['implement'],
-    permissions: ['ai.task.read', 'ai.task.update', 'ai.repo.read', 'ai.code.write', 'ai.test.execute', 'ai.pr.create'],
+    permissions: ['ai.task.read', 'ai.task.update', 'ai.repo.read', 'ai.code.write', 'ai.test.execute', 'ai.pr.create', 'ai.intelligence.use', 'ai.intelligence.providers'],
     allowedTools: writeTools, allowedStates: ['implementation', 'review', 'qa'],
     allowedEnvironments: ['development', 'test'], maxDelegationDepth: 0
   },
   {
     id: 'atlas-copilot-engineer', providerId: 'github-copilot', role: 'Implementation',
     capabilities: ['implement'],
-    permissions: ['ai.task.read', 'ai.task.update', 'ai.repo.read', 'ai.code.write', 'ai.test.execute', 'ai.pr.create'],
+    permissions: ['ai.task.read', 'ai.task.update', 'ai.repo.read', 'ai.code.write', 'ai.test.execute', 'ai.pr.create', 'ai.intelligence.use', 'ai.intelligence.providers'],
     allowedTools: writeTools, allowedStates: ['implementation', 'review', 'qa'],
     allowedEnvironments: ['development', 'test'], maxDelegationDepth: 0
   },
   {
     id: 'atlas-gemini-analyst', providerId: 'gemini', role: 'Independent analysis',
     capabilities: ['research', 'review'],
-    permissions: ['ai.task.read', 'ai.repo.read', 'ai.ci.read', 'ai.audit.read', 'ai.review.submit'],
-    allowedTools: readTools, allowedStates: [...allWorkStates],
+    permissions: ['ai.task.read', 'ai.repo.read', 'ai.ci.read', 'ai.audit.read', 'ai.review.submit', 'ai.intelligence.use', 'ai.intelligence.providers'],
+    allowedTools: [...readTools, ...intelligenceTools], allowedStates: [...allWorkStates],
     allowedEnvironments: ['development', 'test', 'production'], maxDelegationDepth: 0
   },
   {

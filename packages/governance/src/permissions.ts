@@ -14,6 +14,8 @@ export type AiPermission =
   | 'ai.deploy.request'
   | 'ai.approval.read'
   | 'ai.audit.read'
+  | 'ai.intelligence.use'
+  | 'ai.intelligence.providers'
   | 'release.approve'
   | 'release.deploy';
 
