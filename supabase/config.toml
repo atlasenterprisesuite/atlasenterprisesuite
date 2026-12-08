@@ -35,6 +35,13 @@ verify_jwt = true
 verify_jwt = true
 
 
+# MCP over API keys: the Bearer token is an API key (atk_live_...), not a
+# Supabase JWT, so the gateway must not require JWT verification. The
+# function verifies the key itself (HMAC + pepper) and mints a short-lived
+# JWT for the least-privilege role atlas_api_key_reader for business reads.
+[functions.atlas-cloud-mcp]
+verify_jwt = false
+
 # Public OAuth callback; the function enforces OAuth state, ATLAS session and RBAC internally.
 [functions.atlas-crm-salesforce]
 verify_jwt = false

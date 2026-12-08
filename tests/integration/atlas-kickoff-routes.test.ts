@@ -5,6 +5,7 @@ const worker = readFileSync('supabase/functions/atlas-project-kickoff/index.ts',
 const adapters = readFileSync('supabase/functions/_shared/atlas-kickoff-adapters.ts', 'utf8');
 const admin = readFileSync('supabase/functions/atlas-kickoff-admin/index.ts', 'utf8');
 const observability = readFileSync('supabase/functions/atlas-observability/index.ts', 'utf8');
+const cloudApi = readFileSync('supabase/functions/_shared/atlas-cloud-api.ts', 'utf8');
 const routes = readFileSync('apps/web/src/modules/cloud/AtlasCloudRoutes.tsx', 'utf8');
 const config = readFileSync('supabase/config.toml', 'utf8');
 
@@ -15,13 +16,17 @@ describe('ATLAS kick-off automation wiring', () => {
   });
 
   it('enqueues a kick-off run when a project is created', () => {
-    expect(observability).toContain('enqueueKickoffRun');
-    expect(observability).toContain('project_type');
-    expect(observability).toContain('kickoff');
+    // cloudProjectCreate lives in the shared Cloud API module (#1169 thin
+    // wrapper): the wrapper delegates to it, and the enqueue lives there.
+    expect(observability).toContain('cloudProjectCreate');
+    expect(observability).toContain('../_shared/atlas-cloud-api.ts');
+    expect(cloudApi).toContain('enqueueKickoffRun');
+    expect(cloudApi).toContain('project_type');
+    expect(cloudApi).toContain('kickoff');
   });
 
   it('keeps project creation working when the kick-off enqueue fails', () => {
-    expect(observability).toContain('kickoff_enqueue_failed');
+    expect(cloudApi).toContain('kickoff_enqueue_failed');
   });
 
   it('authenticates the worker with the internal trigger token or a session JWT', () => {
