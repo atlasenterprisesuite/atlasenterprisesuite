@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const indexSource = readFileSync('supabase/functions/atlas-copilot/index.ts', 'utf8');
+const defaultsSource = readFileSync('supabase/functions/atlas-copilot/provider-defaults.mjs', 'utf8');
 const openaiSource = readFileSync('supabase/functions/atlas-copilot/openai-responses-adapter.mjs', 'utf8');
 const localSource = readFileSync('supabase/functions/atlas-copilot/atlas-local-responses-adapter.mjs', 'utf8');
 const bedrockSource = readFileSync('supabase/functions/atlas-copilot/amazon-bedrock-responses-adapter.mjs', 'utf8');
 
 describe('ATLAS Unified AI source configuration contract', () => {
   it('uses the verified production OpenAI model as a fail-safe default while preserving server overrides', () => {
-    expect(indexSource).toContain("const DEFAULT_OPENAI_MODEL='gpt-6-astra'");
+    // Model defaults live in the shared provider-defaults module (single source of
+    // truth for the Edge Function and the MCP hub); index.ts imports them.
+    expect(defaultsSource).toContain("openai: 'gpt-6-astra'");
+    expect(indexSource).toContain("from './provider-defaults.mjs'");
+    expect(indexSource).toContain('DEFAULT_MODELS');
     expect(indexSource).toContain("'ATLAS_OPENAI_MODEL'");
     expect(indexSource).toContain("'ATLAS_OPENAI_MODEL_FAST'");
     expect(indexSource).toContain("'ATLAS_OPENAI_MODEL_BALANCED'");
@@ -45,9 +50,10 @@ describe('ATLAS Unified AI source configuration contract', () => {
   });
 
   it('keeps Bedrock on AWS Responses endpoints with official Astra model IDs and no embedded credentials', () => {
-    expect(indexSource).toContain("const DEFAULT_BEDROCK_REGION='us-west-2'");
-    expect(indexSource).toContain("const DEFAULT_BEDROCK_RUNTIME_MODEL='us.openai.gpt-6-astra'");
-    expect(indexSource).toContain("const DEFAULT_BEDROCK_MANTLE_MODEL='openai.gpt-6-astra'");
+    expect(defaultsSource).toContain("export const DEFAULT_BEDROCK_REGION = 'us-west-2'");
+    expect(defaultsSource).toContain("bedrock_runtime: 'us.openai.gpt-6-astra'");
+    expect(defaultsSource).toContain("bedrock_mantle: 'openai.gpt-6-astra'");
+    expect(indexSource).toContain("from './provider-defaults.mjs'");
     expect(indexSource).toContain("Deno.env.get('AWS_BEARER_TOKEN_BEDROCK')");
     expect(bedrockSource).toContain('bedrock-runtime.');
     expect(bedrockSource).toContain('bedrock-mantle.');
