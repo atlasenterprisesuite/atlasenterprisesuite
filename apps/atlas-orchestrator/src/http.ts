@@ -26,6 +26,7 @@ import { resolveHttpActor } from './runtime/auth';
 import { resolvePersistence } from './runtime/persistence';
 import { verifyReadiness } from './runtime/readiness';
 import { createIntelligenceService } from './intelligence/service';
+import { createVideosService } from './videos/service';
 import { randomUUID } from 'node:crypto';
 import { atlasDiarizationRuntimeState, diarizeWavTurn } from './voice/diarization';
 
@@ -42,7 +43,10 @@ const scope = { tenantId, organizationId };
 const persistence = resolvePersistence(process.env);
 const runtime = createAtlasRuntime({
   persistence,
-  operations: createIntelligenceService({ env: process.env, scope, persistence }).operations,
+  operations: {
+    ...createIntelligenceService({ env: process.env, scope, persistence }).operations,
+    ...createVideosService({ env: process.env, scope, persistence }).operations,
+  },
   onPolicyDenial: async (denial) => {
     await persistence.appendEvent({
       eventId: randomUUID(),

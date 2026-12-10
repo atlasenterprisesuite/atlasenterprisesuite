@@ -11,6 +11,7 @@ import { resolveCreatorContext, type CreatorContext } from './_shared/context.ts
 import {
   createCreatorRecordingDownload,
   creatorRecordingReadiness,
+  listCreatorRecordings,
   uploadCreatorRecording
 } from './_shared/recordings.ts';
 import { creatorError, creatorErrorResponse, optionsResponse, withCors } from './_shared/errors.ts';
@@ -410,6 +411,19 @@ async function handleRecordingDownload(req: Request, url: URL) {
   });
 }
 
+async function handleRecordings(req: Request, url: URL) {
+  const ctx = await creatorContext(req, 'creator.read');
+  const limitRaw = url.searchParams.get('limit');
+  const offsetRaw = url.searchParams.get('offset');
+  const limit = limitRaw === null ? 50 : Number(limitRaw);
+  const offset = offsetRaw === null ? 0 : Number(offsetRaw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) {
+    throw creatorError('invalid_pagination', 400);
+  }
+  const recordings = await listCreatorRecordings(ctx.orgId, { limit, offset });
+  return json({ ok: true, recordings, limit, offset, count: recordings.length });
+}
+
 async function handleImageEditReadiness(req: Request) {
   const ctx = await creatorContext(req, 'creator.read');
   const engine = await openAiImageEngineReadiness();
@@ -520,6 +534,7 @@ async function route(req: Request) {
   if (api === 'recording-readiness' && req.method === 'GET') return handleRecordingReadiness(req);
   if (api === 'recording-upload' && req.method === 'POST') return handleRecordingUpload(req);
   if (api === 'recording-download' && req.method === 'GET') return handleRecordingDownload(req, url);
+  if (api === 'recordings' && req.method === 'GET') return handleRecordings(req, url);
   if (api === 'submit') return handleSubmit(req);
   return json({ ok: false, error: 'not_found' }, 404);
 }
