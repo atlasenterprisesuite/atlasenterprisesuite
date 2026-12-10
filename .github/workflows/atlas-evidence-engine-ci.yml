@@ -40,6 +40,9 @@ jobs:
       - name: Validate network verifier syntax
         run: bash -n scripts/network/verify-openai-connectivity.sh
 
+      - name: Run offline network verifier regressions
+        run: python3 scripts/network/test-openai-connectivity.py scripts/network/verify-openai-connectivity.sh
+
       - name: Build deterministic evidence manifest
         run: |
           node --experimental-strip-types scripts/evidence/build-evidence-manifest.mjs             tests/fixtures/evidence/openai-network-pass.json             artifacts/evidence/openai-network-ci.json             docs/network/evidence/2026-10-07-openai-connectivity-evidence.json
