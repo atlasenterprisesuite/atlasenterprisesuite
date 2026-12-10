@@ -37,7 +37,8 @@ describe('Megaorchestrator MCP intelligence tools', () => {
     expect(toolIds).toContain('atlas.intelligence.ask');
     expect(toolIds).toContain('atlas.intelligence.council');
     expect(toolIds).toContain('atlas.intelligence.providers');
-    expect(toolIds).toHaveLength(18);
+    // 18 tools before the atlas.videos.* namespace (6 tools) was added.
+    expect(toolIds).toHaveLength(24);
   });
 
   it('shows the intelligence tools only to actors with the intelligence permission', () => {

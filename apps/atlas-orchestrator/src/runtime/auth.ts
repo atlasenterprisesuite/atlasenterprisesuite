@@ -39,7 +39,7 @@ function readOnlyActor(actorId: string, scope: TenantScope): AtlasActor {
     actorId,
     kind: 'agent',
     scope,
-    permissions: ['ai.task.read', 'ai.repo.read', 'ai.ci.read', 'ai.audit.read', 'ai.review.submit', 'ai.intelligence.providers']
+    permissions: ['ai.task.read', 'ai.repo.read', 'ai.ci.read', 'ai.audit.read', 'ai.review.submit', 'ai.intelligence.providers', 'ai.videos.read']
   };
 }
 
