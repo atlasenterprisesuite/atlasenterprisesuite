@@ -151,8 +151,8 @@ jobs:
           set -euo pipefail
 
           EXPECTED_VERSION="$(node -e "const fs=require('fs');const s=fs.readFileSync('supabase/functions/atlas-copilot/index.ts','utf8');const m=s.match(/const VERSION=(\\d+);/);if(!m)process.exit(2);process.stdout.write(m[1]);")"
-          EXPECTED_PROVIDERS="$(node -e "const fs=require('fs');const s=fs.readFileSync('supabase/functions/atlas-copilot/index.ts','utf8');const m=s.match(/const PROVIDER_IDS=\\[([^\\]]+)\\];/s);if(!m)process.exit(2);const ids=[...m[1].matchAll(/'([^']+)'/g)].map(x=>x[1]).sort();process.stdout.write(ids.join(','));")"
-          EXPECTED_MODES="$(node -e "const fs=require('fs');const s=fs.readFileSync('supabase/functions/atlas-copilot/index.ts','utf8');const m=s.match(/const PROVIDER_IDS=\\[([^\\]]+)\\];/s);if(!m)process.exit(2);const ids=[...m[1].matchAll(/'([^']+)'/g)].map(x=>x[1]);process.stdout.write(['auto',...ids,'council'].sort().join(','));")"
+          EXPECTED_PROVIDERS="$(node --input-type=module -e "import {PROVIDER_IDS as ids} from './supabase/functions/atlas-copilot/provider-defaults.mjs';if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!/^[a-z0-9-]+$/.test(id)||['auto','council'].includes(id)))process.exit(2);process.stdout.write([...ids].sort().join(','));")"
+          EXPECTED_MODES="$(node --input-type=module -e "import {PROVIDER_IDS as ids} from './supabase/functions/atlas-copilot/provider-defaults.mjs';process.stdout.write(['auto',...ids,'council'].sort().join(','));")"
 
           curl --fail --silent --show-error --max-time 30             -H 'Cache-Control: no-cache, no-store'             "$COPILOT_READINESS_URL"             > /tmp/atlas-copilot-readiness.json
 
