@@ -376,6 +376,11 @@ export async function listCreatorAssets(productionId?: string) {
   return data.assets.map(assetFromWire);
 }
 
+export async function listCreatorRecordings() {
+  const data = await creatorRequest<{ ok: true; recordings: CreatorRecording[] }>('recordings');
+  return data.recordings;
+}
+
 export type CreatorAssetPreview = {
   ok: true;
   asset: CreatorAsset;

@@ -1,3 +1,8 @@
+// DEPRECATED — ATLAS Cloud Control v1 is superseded by atlas-observability
+// (VERSION=2, the canonical Cloud API in supabase/functions/_shared/atlas-cloud-api.ts).
+// Kept only for backward compatibility; the frontend does not call it.
+// Do not extend it; do not create a third copy of the Cloud API.
+// See: supabase/functions/atlas-observability/index.ts
 import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';

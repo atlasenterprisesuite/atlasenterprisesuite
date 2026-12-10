@@ -6,12 +6,14 @@ describe('ATLAS Cloud Domain & DNS Manager', () => {
     const ui = readFileSync('apps/web/src/modules/cloud/AtlasCloudDomains.tsx', 'utf8');
     const routes = readFileSync('apps/web/src/modules/cloud/AtlasCloudRoutes.tsx', 'utf8');
     const edge = readFileSync('supabase/functions/atlas-observability/index.ts', 'utf8');
+    const shared = readFileSync('supabase/functions/_shared/atlas-cloud-api.ts', 'utf8');
 
     expect(ui).toContain('cloud-domain-verify');
     expect(ui).toContain('blocked_without_authorized_adapter');
     expect(routes).toContain('/cloud/domains');
     expect(edge).toContain("api==='cloud-domain-verify'");
-    expect(edge).toContain('verifyDnsTxt');
+    expect(shared).toContain('verifyDnsTxt');
     expect(edge).not.toContain('cloud-domain-mutate');
+    expect(shared).not.toContain('cloud-domain-mutate');
   });
 });

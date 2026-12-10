@@ -25,9 +25,11 @@ import { createAtlasRuntime } from './runtime/container';
 import { resolveHttpActor } from './runtime/auth';
 import { resolvePersistence } from './runtime/persistence';
 import { verifyReadiness } from './runtime/readiness';
+import { createIntelligenceService } from './intelligence/service';
+import { createVideosService } from './videos/service';
+import { randomUUID } from 'node:crypto';
 import { atlasDiarizationRuntimeState, diarizeWavTurn } from './voice/diarization';
 
-const runtime = createAtlasRuntime({ persistence: resolvePersistence(process.env) });
 const port = Number(process.env.PORT ?? process.env.ATLAS_MCP_PORT ?? 8788);
 const tenantId = process.env.ATLAS_TENANT_ID;
 const organizationId = process.env.ATLAS_ORGANIZATION_ID;
@@ -37,6 +39,30 @@ if (!tenantId || !organizationId) {
 }
 
 const scope = { tenantId, organizationId };
+
+const persistence = resolvePersistence(process.env);
+const runtime = createAtlasRuntime({
+  persistence,
+  operations: {
+    ...createIntelligenceService({ env: process.env, scope, persistence }).operations,
+    ...createVideosService({ env: process.env, scope, persistence }).operations,
+  },
+  onPolicyDenial: async (denial) => {
+    await persistence.appendEvent({
+      eventId: randomUUID(),
+      taskId: `atlas-policy-denial-${randomUUID()}`,
+      scope,
+      type: 'atlas.tool.policy_denied',
+      actorId: denial.actor.actorId,
+      agentId: denial.actor.actorId,
+      providerId: null,
+      outcome: 'denied',
+      correlationId: randomUUID(),
+      payload: { tool: denial.toolId, reason: denial.reason },
+      createdAt: new Date().toISOString(),
+    } as never);
+  },
+});
 
 function githubSetupSecret(): string {
   return String(process.env.ATLAS_GITHUB_SETUP_SECRET || '').trim();
