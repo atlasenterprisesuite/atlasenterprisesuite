@@ -44,3 +44,37 @@ The page refreshes without retaining stale connected-looking values after an API
 - [ ] Separate authorization for merge / production deployment and exact-deployed-SHA verification.
 
 P0: if any required authorization, cross-organization isolation, source provenance or evidence check fails, retain **NO-GO**. Do not label deployment completed from source code alone.
+
+## BGW530-900 official source integration — 2026-12-11
+
+**User-provided sources, read and checked:**
+
+- Official support article (last updated 2026-09-23): https://www.att.com/es-us/support/article/internet/000103568/
+- Official seven-page LED guide: https://www.att.com/es-us/scmsassets/support/internet/what-do-my-all-fi-hub-bgw530-lights-mean-english.pdf
+
+The existing Device OS route now mounts a read-only `Bgw530WirelessPanel` with:
+
+- A proposed SSID, `ATLAS-WIRELESS`, using the model's documented 2.4 GHz and 5 GHz Wi-Fi configuration, with no password or access-code entry in ATLAS.
+- Direct, user-initiated navigation to the documented local gateway UI `http://192.168.1.254`, never a cross-origin browser fetch or proxy.
+- Instructions derived from `Home Network → Wi-Fi → Advanced Options`; WPA-2 is the compatibility option documented for this model. The two radios may have distinct names/passwords, but using the same SSID and passphrase is recommended.
+- Manually observed signal bars, Wi-Fi LED, power LED and amber blinking count, interpreted by a pure classifier without inventing telemetry or changing settings.
+- A reset button to erase on-page user observations.
+
+**Error code source conflict (fail closed):** The PDF page 5 describes two amber flashes / E400 as no IP address, while the September 23, 2026 support article calls it a SIM error. The UI reports both with explicit disagreement and does not claim an independently verified cause. E004=no IP, E403=mobile authentication failure, E013=DNS malfunction and E405=no mobile signal are consistent enough to label as manual indications, not verified network diagnoses.
+
+**Other OEM limitations:**
+
+- One/two solid green signal bars indicate poor/acceptable mobile signal; three/four indicate strong mobile signal, not Internet service.
+- A solid green Wi-Fi LED indicates enabled Wi-Fi radios, not WAN reachability.
+- The front Wi-Fi button toggles Wi-Fi, whereas the rear RESET button is unrelated to SSID changes. Do not reset, change SIM/service or force firmware to rebrand an SSID.
+- USB-C on the back is described as unused; there are two 1 Gbps Ethernet LAN connectors (PDF page 7).
+- Never record or share the user's photographed Wi-Fi passphrase, administrative code, IMEI, ICCID, MAC address or serial in repository files, logs or evidence.
+
+**Verification:**
+- [x] Model-specific source-derived pure classifier and negative tests authored.
+- [x] Model-specific React interaction tests and Device OS route integration authored.
+- [ ] Exact-head `npm run test:unit`, `npm run typecheck`, `npm run build`, accessibility and CI (must inspect current commit's outcome).
+- [ ] Authorized user-confirmed physical SSID change and iPhone Internet navigation.
+- [ ] Local agent/router adapter identity, read authorization and production-deployment evidence.
+
+The module is a user-guided local gateway configuration flow, **not a carrier change, own-RAN deployment or remotely controlled router**. No production mutation.
