@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { LocalNetworkAccessPanel } from './LocalNetworkAccessPanel';
 import { DeviceConnectivityPanel } from './DeviceConnectivityPanel';
+import { Bgw530WirelessPanel } from './Bgw530WirelessPanel';
 import { LocalControlPlanePanel } from './LocalControlPlanePanel';
 import { LocalCorePanel } from './LocalCorePanel';
 import { DeviceEvolutionPanel } from './DeviceEvolutionPanel';
@@ -90,6 +91,7 @@ export function DeviceOSPage() {
       <DeviceEvolutionPanel />
       <LocalCorePanel />
       <DeviceConnectivityPanel />
+      <Bgw530WirelessPanel />
       <LocalNetworkAccessPanel />
       <RemoteAssistPanel />
       <LocalControlPlanePanel />
