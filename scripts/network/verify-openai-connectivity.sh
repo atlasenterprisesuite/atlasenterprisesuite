@@ -5,6 +5,12 @@ set -uo pipefail
 # Run this FROM the network/egress being certified.
 # It intentionally distinguishes transport reachability from functional/authenticated success.
 
+LINK="${ATLAS_NETWORK_LINK:-unknown}"
+case "$LINK" in
+  wifi|usb|unknown) ;;
+  *) printf '%s\n' 'Invalid ATLAS_NETWORK_LINK: use wifi, usb or unknown' >&2; exit 2 ;;
+esac
+
 OUT="${1:-openai-network-evidence.txt}"
 : > "$OUT"
 
@@ -20,6 +26,7 @@ mark_unverified() { UNVERIFIED=$((UNVERIFIED+1)); log "UNVERIFIED | $1 | $2"; }
 log "ATLAS OpenAI network evidence"
 log "timestamp_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 log "host=$(hostname 2>/dev/null || echo unknown)"
+log "link_reported=$LINK (operator label; physical route not verified)"
 log ""
 
 check_dns() {
@@ -31,27 +38,33 @@ check_dns() {
   fi
 }
 
-check_https_2xx_3xx() {
-  local name="$1" url="$2"
-  local code
-  code="$(curl -sS -L -o /dev/null --max-time 20 -w '%{http_code}' "$url" 2>>"$OUT" || true)"
-  if [[ "$code" =~ ^[23][0-9][0-9]$ ]]; then
+# Curl times are cumulative seconds from the start of the request, not speed tests.
+check_http() {
+  local name="$1" url="$2" mode="$3"
+  local result code dns connect tls total extra status=0
+  result="$(curl -sS -L -o /dev/null --max-time 20 -w '%{http_code}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_total}' "$url" 2>>"$OUT")" || status=$?
+  if (( status != 0 )); then
+    mark_fail "$name" "curl exit $status; transfer not verified"
+    return
+  fi
+  IFS='|' read -r code dns connect tls total extra <<< "$result"
+  local decimal='^[0-9]+([.][0-9]+)?$'
+  if [[ ! "$code" =~ ^[0-9]{3}$ || ! "$dns" =~ $decimal || ! "$connect" =~ $decimal || ! "$tls" =~ $decimal || ! "$total" =~ $decimal || -n "$extra" ]]; then
+    mark_fail "$name" "invalid HTTP timing evidence"
+    return
+  fi
+  log "TIMING | $name | dns_s=$dns connect_s=$connect tls_s=$tls total_s=$total"
+  if [[ "$mode" == origin && "$code" =~ ^[1-4][0-9][0-9]$ ]]; then
+    mark_pass "$name" "origin reachable; HTTP $code (functional transaction not implied)"
+  elif [[ "$mode" == https && "$code" =~ ^[23][0-9][0-9]$ ]]; then
     mark_pass "$name" "HTTP $code"
   else
-    mark_fail "$name" "HTTP ${code:-000}"
+    mark_fail "$name" "HTTP $code"
   fi
 }
 
-check_origin_reachable() {
-  local name="$1" url="$2"
-  local code
-  code="$(curl -sS -L -o /dev/null --max-time 20 -w '%{http_code}' "$url" 2>>"$OUT" || true)"
-  if [[ "$code" =~ ^[1-4][0-9][0-9]$ ]]; then
-    mark_pass "$name" "origin reachable; HTTP $code (functional transaction not implied)"
-  else
-    mark_fail "$name" "origin not proven reachable; HTTP ${code:-000}"
-  fi
-}
+check_https_2xx_3xx() { check_http "$1" "$2" https; }
+check_origin_reachable() { check_http "$1" "$2" origin; }
 
 check_tls() {
   local host="$1"
