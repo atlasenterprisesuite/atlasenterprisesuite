@@ -1,3 +1,4 @@
+import { createPublicKey, verify } from 'node:crypto';
 export const ATLAS_PHASES = Object.freeze(["Inventory and diagnosis","Scope and contracts","Reconcile with main","Adapters and services","OAuth and secrets","Audit and RBAC","Unit tests","Integration tests","E2E and security","Pull request","CI","Staging and rollback","Release and deployment","Production verification"]);
 /** ATLAS 777 closure gate: evaluates existing canonical evidence; never manufactures it. */
 export function evaluateClosure({ledger, evidence, approval, production} = {}) {
@@ -26,4 +27,18 @@ export function evaluateClosure({ledger, evidence, approval, production} = {}) {
   if (production?.environment !== 'production') blockers.push('production:wrong-environment');
   const outcome = failed.length ? 'FAIL' : blockers.length ? 'BLOCKED' : 'PASS';
   return {outcome, close_allowed:outcome === 'PASS', sha:ledger?.sha ?? null, failed, blockers};
+}
+
+/** Verify an exact signed envelope against a trust policy supplied by the protected runtime, never by the envelope. */
+export function verifyClosureEnvelope({payload, signature}, {publicKey, issuer, sha, module, now = Date.now()} = {}) {
+  try {
+    if (typeof payload !== 'string' || typeof signature !== 'string' || !publicKey || !issuer || !module || !/^[a-f0-9]{40}$/.test(sha) || !Number.isFinite(now)) return null;
+    const key = createPublicKey(publicKey);
+    if (key.asymmetricKeyType !== 'ed25519' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)) return null;
+    if (!verify(null, Buffer.from(payload, 'utf8'), key, Buffer.from(signature, 'base64'))) return null;
+    const value = JSON.parse(payload);
+    if (value.version !== 1 || value.purpose !== 'atlas-777-closure' || value.issuer !== issuer || value.sha !== sha || value.module !== module) return null;
+    if (!Number.isSafeInteger(value.issuedAt) || !Number.isSafeInteger(value.expiresAt) || value.issuedAt > now || value.expiresAt <= now || value.expiresAt - value.issuedAt > 300000) return null;
+    return value;
+  } catch { return null; }
 }
