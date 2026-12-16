@@ -1,3 +1,4 @@
+export const ATLAS_PHASES = Object.freeze(["Inventory and diagnosis","Scope and contracts","Reconcile with main","Adapters and services","OAuth and secrets","Audit and RBAC","Unit tests","Integration tests","E2E and security","Pull request","CI","Staging and rollback","Release and deployment","Production verification"]);
 /** ATLAS 777 closure gate: evaluates existing canonical evidence; never manufactures it. */
 export function evaluateClosure({ledger, evidence, approval, production} = {}) {
   const blockers = [];
@@ -8,6 +9,7 @@ export function evaluateClosure({ledger, evidence, approval, production} = {}) {
     const seen = new Set();
     for (const [index, phase] of ledger.phases.entries()) {
       if (!phase || typeof phase.name !== 'string' || !phase.name.trim()) { blockers.push(`phase:${index + 1}:invalid-identity`); continue; }
+      if (phase.name !== ATLAS_PHASES[index] || phase.number !== index + 1) blockers.push(`phase:${index + 1}:noncanonical`);
       const identity = phase.name.trim().toLowerCase();
       if (seen.has(identity)) blockers.push(`phase:${index + 1}:duplicate-identity`);
       seen.add(identity);
