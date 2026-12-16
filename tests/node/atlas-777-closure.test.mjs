@@ -19,3 +19,5 @@ test('blocks non-array phase collections without throwing',()=>{const x=passing(
 
 test('rejects unknown phase identities',()=>{const x=passing();x.ledger.phases[0].name='unofficial';assert.equal(evaluateClosure(x).close_allowed,false)});
 test('rejects incorrect phase numbering',()=>{const x=passing();x.ledger.phases[0].number=99;assert.equal(evaluateClosure(x).close_allowed,false)});
+
+test('runner cannot close even with all ledger phases verified but no trusted external inputs',()=>{const x=passing();const result=evaluateClosure({ledger:x.ledger});assert.equal(result.close_allowed,false);assert.equal(result.outcome,'BLOCKED');assert.ok(result.blockers.includes('canonical-evidence:not-pass'));assert.ok(result.blockers.includes('approval:missing-or-stale'));assert.ok(result.blockers.includes('production:not-verified'));});
