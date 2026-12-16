@@ -4,8 +4,13 @@ export function evaluateClosure({ledger, evidence, approval, production} = {}) {
   const failed = [];
   if (!ledger || !Array.isArray(ledger.phases) || ledger.phases.length !== 14) blockers.push('ledger:missing-or-invalid');
   if (!ledger?.sha || !/^[a-f0-9]{40}$/.test(ledger.sha)) blockers.push('ledger:exact-sha-missing');
-  if (ledger?.phases) {
+  if (Array.isArray(ledger?.phases)) {
+    const seen = new Set();
     for (const [index, phase] of ledger.phases.entries()) {
+      if (!phase || typeof phase.name !== 'string' || !phase.name.trim()) { blockers.push(`phase:${index + 1}:invalid-identity`); continue; }
+      const identity = phase.name.trim().toLowerCase();
+      if (seen.has(identity)) blockers.push(`phase:${index + 1}:duplicate-identity`);
+      seen.add(identity);
       if (phase.status === 'failed') failed.push(`phase:${index + 1}:${phase.name}`);
       else if (phase.status !== 'verified' || !Array.isArray(phase.evidence) || !phase.evidence.length) blockers.push(`phase:${index + 1}:unverified`);
     }
