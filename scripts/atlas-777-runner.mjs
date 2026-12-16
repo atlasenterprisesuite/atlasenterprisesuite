@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ATLAS_PHASES } from './atlas-777-closure.mjs';
+import { ATLAS_PHASES, evaluateClosure } from './atlas-777-closure.mjs';
 
 const moduleId = process.env.ATLAS_MODULE || 'global';
 if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(moduleId)) {
@@ -40,6 +40,10 @@ if (phase) {
 evidence.updated_at = now;
 evidence.verified_count = evidence.phases.filter(p=>p.status==='verified').length;
 evidence.progress_percent = Math.floor(evidence.verified_count / phases.length * 100);
-evidence.status = 'blocked';
+const closure = evaluateClosure({ledger: evidence});
+// The runner has no trusted production or approval provider yet. Never infer either.
+evidence.closure = closure;
+evidence.blockers = closure.blockers;
+evidence.status = closure.outcome.toLowerCase();
 fs.writeFileSync(file,JSON.stringify(evidence,null,2)+'\n');
 console.log(`ATLAS 777: ${evidence.verified_count}/14 evidence-backed phase checkpoints; production fail-closed.`);
