@@ -11,3 +11,7 @@ test('rejects different deployed SHA',()=>{const x=passing();x.production.sha='b
 test('rejects missing production verification',()=>{const x=passing();x.production.verified=false;assert.equal(evaluateClosure(x).outcome,'BLOCKED')});
 test('canonical observed FAIL remains FAIL',()=>{const x=passing();x.evidence.outcome='FAIL';assert.equal(evaluateClosure(x).outcome,'FAIL')});
 test('rejects wrong environment',()=>{const x=passing();x.production.environment='staging';assert.equal(evaluateClosure(x).close_allowed,false)});
+
+test('rejects duplicate phase identities',()=>{const x=passing();x.ledger.phases[1]={...x.ledger.phases[0]};assert.equal(evaluateClosure(x).close_allowed,false)});
+test('blocks malformed phase records without throwing',()=>{const x=passing();x.ledger.phases[0]=null;assert.equal(evaluateClosure(x).close_allowed,false)});
+test('blocks non-array phase collections without throwing',()=>{const x=passing();x.ledger.phases={};assert.equal(evaluateClosure(x).close_allowed,false)});
