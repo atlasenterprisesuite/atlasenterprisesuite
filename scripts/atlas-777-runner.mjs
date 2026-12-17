@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 const moduleId = process.env.ATLAS_MODULE || 'global';
 if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(moduleId)) {
@@ -40,5 +41,17 @@ evidence.updated_at = now;
 evidence.verified_count = evidence.phases.filter(p=>p.status==='verified').length;
 evidence.progress_percent = Math.floor(evidence.verified_count / phases.length * 100);
 evidence.status = 'blocked';
-fs.writeFileSync(file,JSON.stringify(evidence,null,2)+'\n');
+const temporary = file + '.' + randomUUID() + '.tmp';
+let fd;
+try {
+  fd = fs.openSync(temporary, 'wx', 0o600);
+  fs.writeFileSync(fd, JSON.stringify(evidence,null,2)+'\n');
+  fs.fsyncSync(fd);
+  fs.closeSync(fd);
+  fd = undefined;
+  fs.renameSync(temporary, file);
+} finally {
+  if (fd !== undefined) fs.closeSync(fd);
+  if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+}
 console.log(`ATLAS 777: ${evidence.verified_count}/14 evidence-backed phase checkpoints; production fail-closed.`);
