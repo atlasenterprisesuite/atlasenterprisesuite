@@ -15,6 +15,7 @@ import {
   formatDistance,
   formatDuration,
   metersBetween,
+  parseSharedGpsDestination,
   spokenInstruction,
   type GpsViewMode
 } from './gpsDomain';
@@ -282,12 +283,8 @@ export function Gps4DPage() {
   }, [navigationActive]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const lat = Number(params.get('lat'));
-    const lon = Number(params.get('lon'));
-    if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
-      setSelected({ lat, lon, label: params.get('label') || 'Destino compartido' });
-    }
+    const destination = parseSharedGpsDestination(window.location.search);
+    if (destination) setSelected(destination);
   }, []);
 
   useEffect(() => {
