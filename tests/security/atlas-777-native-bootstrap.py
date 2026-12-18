@@ -136,8 +136,10 @@ enable_signup = false
             proof = sql('-Atqc', "SELECT (to_regprocedure('auth.uid()') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid=to_regclass('auth.users') AND c.relrowsecurity AND pg_get_userbyid(c.relowner)='supabase_auth_admin'))::int", capture=True).strip()
             require(proof == '1', 'P0_NATIVE_AUTH_CATALOG')
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-            def request(path, token=None, body=None):
+            def request(path, token=None, body=None, prefer=None):
                 headers = {'apikey': public_key, 'Content-Type': 'application/json'}
+                if prefer is not None:
+                    headers['Prefer'] = prefer
                 if token is not None:
                     headers['Authorization'] = 'Bearer ' + token
                 req = urllib.request.Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
@@ -251,7 +253,7 @@ enable_signup = false
             repair = root / 'tests/security/atlas-777-domain-scope-repair-candidate.sql'
             require(repair.is_file() and not repair.is_symlink() and repair.resolve().is_relative_to(root), 'P0_DOMAIN_REPAIR_PATH')
             repair_raw = repair.read_bytes()
-            require(hashlib.sha1(b'blob ' + str(len(repair_raw)).encode() + bytes(1) + repair_raw).hexdigest() == '3213110ac31769fddd0e46d74c0bd8f8f922e587', 'P0_DOMAIN_REPAIR_BLOB_MISMATCH')
+            require(hashlib.sha1(b'blob ' + str(len(repair_raw)).encode() + bytes(1) + repair_raw).hexdigest() == '045545975a79190c679b4eaee359535fd8e5471e', 'P0_DOMAIN_REPAIR_BLOB_MISMATCH')
             print('DOMAIN_SCOPE_REPAIR_SHA256 ' + hashlib.sha256(repair_raw).hexdigest(), flush=True)
             sql('-1', '-f', str(repair))
             # Verify catalog count, not the stale historical advisor total.
@@ -305,7 +307,21 @@ enable_signup = false
             print('DOMAIN_FIRST_SLICE_ONLY; 3 RPCs checked, concurrency and complete inventory remain open', flush=True)
             import runpy
             suite = runpy.run_path(str(root / 'tests/security/atlas-777-full-rpc-suite.py'))
-            suite['run_full_rpc_suite'](sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work)
+            domain_failure = None
+            try:
+                suite['run_full_rpc_suite'](sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work)
+            except RuntimeError as exc:
+                if not str(exc).startswith('P0_FULL_RPC_'):
+                    raise
+                domain_failure = exc
+                print('DOMAIN_P0_RETAINED: ' + str(exc), flush=True)
+            # The dashboard uses separate disposable fixtures. Even a classified
+            # domain assertion failure must not suppress independent evidence;
+            # never convert a failure into a pass.
+            analytics = runpy.run_path(str(root / 'tests/security/atlas-777-analytics-native-suite.py'))
+            analytics['run_analytics_suite'](sql, request, require, token, other_token, user, other_user, pg, work, root)
+            if domain_failure is not None:
+                raise domain_failure
         finally:
             pending_error = sys.exc_info()[0] is not None
             try:

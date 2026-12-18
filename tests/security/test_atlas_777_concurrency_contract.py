@@ -1,6 +1,7 @@
 """Offline contract tests only; no PostgreSQL or Auth runtime proof."""
 import importlib.util
 import os
+import re
 from pathlib import Path
 import unittest
 import uuid
@@ -47,6 +48,33 @@ class ConcurrencyContract(unittest.TestCase):
         self.assertLess(recheck, mutation)
         self.assertIn("id=p_worker_id and org_id=p_org_id", body[initial:lock])
         self.assertIn("status='active'", body[lock:membership])
+
+    def test_all_rpc_candidates_revalidate_after_the_target_lock(self):
+        repair = Path(os.environ.get("ATLAS_REPAIR_PATH", Path(__file__).with_name("atlas-777-domain-scope-repair-candidate.sql"))).read_text()
+        functions = dict(re.findall(r"create or replace function public\.(\w+)\s*(\([\s\S]*?\$\$;)", repair, re.I))
+        self.assertEqual(set(functions), set(suite.SIGNATURES))
+        for name, (table, key) in suite.CONCURRENT_LOCKS.items():
+            with self.subTest(rpc=name):
+                body = functions[name].lower()
+                if key:
+                    lock = re.search(r"for update(?: of r)?;", body)
+                else:
+                    mode = "access share" if name == "care_get_capability_readiness" else "row exclusive"
+                    lock = re.search(r"lock table public\." + table + r" in " + mode + r" mode;", body)
+                self.assertIsNotNone(lock, name)
+                member = re.search(r"perform 1 from public\.organization_members\s+where org_id=p_org_id and user_id=auth\.uid\(\) and status='active'\s+for share;", body)
+                self.assertIsNotNone(member, name)
+                self.assertLess(lock.end(), member.start())
+                check = body.index("public.has_identity_permission(p_org_id,", member.end())
+                writes = list(re.finditer(r"\b(?:insert into|update) public\.\w+", body))
+                # The membership lock must precede every business mutation.
+                for write in writes:
+                    self.assertLess(check, write.start())
+                if not writes:
+                    self.assertLess(check, body.index("return jsonb_build_object"))
+                self.assertIn("if not found", body[member.end():check])
+                self.assertNotIn("security invoker", body)
+                self.assertIn("security definer", body)
 
     def test_complete_inventory(self):
         self.assertEqual(set(suite.CONCURRENT_LOCKS), set(suite.SIGNATURES))
