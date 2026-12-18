@@ -13,7 +13,7 @@ on:
 
 concurrency:
   # Exact-SHA isolation prevents unrelated PR/main runs from cancelling a pending readiness proof.
-  group: atlas-production-readiness-${{ github.event.pull_request.head.sha || github.sha }}
+  group: atlas-production-readiness-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
