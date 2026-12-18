@@ -7,9 +7,10 @@
   ],
   "scripts": {
     "dev": "npm --workspace apps/web run dev",
-    "build": "npm --workspace apps/web run build && node scripts/write-deployment-manifest.mjs apps/web/dist/deployment.json",
+    "build": "npm --workspace apps/web run build && node scripts/write-deployment-manifest.mjs apps/web/dist/deployment.json && node scripts/prepare-vercel-dist.mjs",
     "typecheck": "npm --workspace apps/web run typecheck",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:node && npm run test:local-core",
+    "test:node": "node --test tests/node/*.test.mjs",
     "test:unit": "vitest run tests/unit",
     "test:local-core": "node --test tools/local-agent/tests/*.test.mjs",
     "test:integration": "vitest run tests/integration",
@@ -27,6 +28,7 @@
     "verify:evidence": "vitest run tests/unit/core-evidence.test.ts tests/unit/evidence-engine.test.ts tests/unit/provider-incident-evidence.test.ts && bash -n scripts/network/verify-openai-connectivity.sh && node --experimental-strip-types scripts/evidence/build-evidence-manifest.mjs tests/fixtures/evidence/openai-network-pass.json artifacts/evidence/openai-network-ci.json docs/network/evidence/2026-10-07-openai-connectivity-evidence.json"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",

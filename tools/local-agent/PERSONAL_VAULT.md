@@ -65,7 +65,10 @@ limit. Oversized changes reject without altering existing data.
 
 ## Verification
 
-Run `node --test tools/local-agent/tests/*vault.test.mjs`.
+Run `npm run test:local-core` from the repository root. The Local Core CI
+workflow runs the vault, personal-vault console, client and installer tests
+on Ubuntu and Windows. It checks out the exact PR head SHA, disables persisted
+Git credentials and keeps repository permissions read-only.
 All fixtures are fictional and temporary directories are removed after tests.
 Tests cover encryption/no plaintext on disk, wrong unlock, tampering, unsafe
 permissions, file locks, adapters, malformed CSV, URL rejection, atomic
