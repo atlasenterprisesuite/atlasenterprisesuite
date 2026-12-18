@@ -198,6 +198,10 @@ function environment() {
 function executeQueue(l,i) {
   let installed=false;
   for(let id=nextTask(l);id;id=nextTask(l)) {
+    const task=l.queue.find(t=>t.id===id);
+    // No automatic replay of a known failed strategy on the same SHA.
+    // Preserve the ledger and require a changed, independently reviewed candidate.
+    requireThat(task.status!=='failed', 'LOOP BREAKER 777: failed strategy requires a new candidate: '+id);
     beginTask(l,i,id);writeLedger(file,l);
     let code=1;
     if(!installed) {
