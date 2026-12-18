@@ -46,3 +46,32 @@ describe('ATLAS Creative Engine domain', () => {
     expect(ranked.map(value => value.engineId)).toEqual(['browser:image', 'prompt-export', 'paid:x']);
   });
 });
+
+describe('Creative Engine fail-closed ranking', () => {
+  const engine = {
+    engineId: 'browser:image', displayName: 'Browser Image',
+    executionClass: 'browser-local' as const, connectionState: 'ready' as const,
+    ready: true, mediaKinds: ['image' as const], capabilityNotes: [],
+    lastVerifiedAt: '2026-09-15T12:00:00Z'
+  };
+  it('does not promote contradictory readiness', () => {
+    const ranked = rankCreativeEngines([{ ...engine, connectionState: 'error' }], 'image');
+    expect(ranked[0].ready).toBe(false);
+  });
+  it('deduplicates identical engine registrations', () => {
+    expect(rankCreativeEngines([engine, { ...engine }], 'image')).toHaveLength(1);
+  });
+  it('blocks conflicting registrations regardless of input order', () => {
+    const conflict = { ...engine, ready: false, connectionState: 'error' as const };
+    for (const entries of [[engine, conflict], [conflict, engine]]) {
+      const ranked = rankCreativeEngines(entries, 'image');
+      expect(ranked).toHaveLength(1);
+      expect(ranked[0].ready).toBe(false);
+    }
+  });
+  it('does not mutate the input', () => {
+    const input = { ...engine, connectionState: 'error' as const };
+    rankCreativeEngines([input], 'image');
+    expect(input.ready).toBe(true);
+  });
+});
