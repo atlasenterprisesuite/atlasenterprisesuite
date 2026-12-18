@@ -17,6 +17,7 @@ import {
 import { creatorError, creatorErrorResponse, optionsResponse, withCors } from './_shared/errors.ts';
 import { executeOpenAiImageEdit, openAiImageEngineReadiness } from './_shared/openai_image.ts';
 import { elevenLabsMusic, elevenLabsMusicGenerate, elevenLabsMusicReadiness } from './_shared/elevenlabs_music.mjs';
+import { runCreatorSuno } from './_shared/suno_connector.mjs';
 import {
   createAssetPreview,
   getContentWorkspace,
@@ -162,6 +163,28 @@ async function handlePromptExport(req: Request) {
   return json({ ok: true, prompt_package: promptPackage });
 }
 
+
+async function handleSuno(req: Request, url: URL, action: 'status' | 'usage' | 'audio' | 'alignment') {
+  const permission: CreatorPermission = action === 'usage' ? 'creator.manage_providers'
+    : action === 'alignment' ? 'creator.generate' : 'creator.read';
+  const ctx = await creatorContext(req, permission);
+  const body = action === 'alignment' ? await bodyJson(req) : {};
+  const data = await runCreatorSuno({
+    action, ctx,
+    config: {
+      apiKey: Deno.env.get('SUNO_API_KEY') || '',
+      ownerUserId: Deno.env.get('ATLAS_SUNO_OWNER_USER_ID') || '',
+      organizationId: Deno.env.get('ATLAS_SUNO_ORG_ID') || '',
+      clipIds: Deno.env.get('ATLAS_SUNO_CLIP_IDS') || ''
+    },
+    clipId: action === 'alignment' ? body.clip_id : url.searchParams.get('clip_id'),
+    consent: body.consent === true,
+    audit: async (event: { action: string; clip_id: string | null }) => {
+      await writeCreatorAudit(ctx.orgId, ctx.userId, 'creator.suno.requested', null, event);
+    }
+  });
+  return json({ ok: true, data });
+}
 
 async function handleMusicGenerate(req: Request) {
   const ctx = await creatorContext(req, 'creator.generate');
@@ -515,6 +538,10 @@ async function route(req: Request) {
   if (api === 'engines' && req.method === 'GET') return handleEngines(req);
   if (api === 'prompt-export' && req.method === 'POST') return handlePromptExport(req);
   if (api === 'music-generate' && req.method === 'POST') return handleMusicGenerate(req);
+  if (api === 'suno-status' && req.method === 'GET') return handleSuno(req, url, 'status');
+  if (api === 'suno-usage' && req.method === 'GET') return handleSuno(req, url, 'usage');
+  if (api === 'suno-audio' && req.method === 'GET') return handleSuno(req, url, 'audio');
+  if (api === 'suno-alignment' && req.method === 'POST') return handleSuno(req, url, 'alignment');
   if (api === 'productions') return handleProductions(req);
   if (api === 'production') return handleProduction(req, url);
   if (api === 'save') return handleSave(req);
