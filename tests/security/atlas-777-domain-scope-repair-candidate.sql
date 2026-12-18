@@ -67,3 +67,30 @@ grant execute on function public.payroll_upsert_line(uuid,uuid,uuid,numeric,nume
 -- Match the existing federal-tax least-privilege pattern, preserve owner/service ACL.
 REVOKE ALL PRIVILEGES ON TABLE public.care_caregivers, public.care_people, public.care_plans, public.care_time_entries FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.care_caregivers, public.care_people, public.care_plans, public.care_time_entries TO authenticated;
+
+-- D019: isolated repair candidate for observed worker creation race.
+create or replace function public.people_create_worker(
+  p_org_id uuid,p_full_name text,p_email text default null,p_department text default null,
+  p_job_title text default null,p_worker_type text default 'employee'
+) returns uuid language plpgsql security definer set search_path=public,pg_temp as $$
+declare v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'authentication_required'; end if;
+  if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
+  if nullif(btrim(coalesce(p_full_name,'')),'') is null then raise exception 'full_name_required'; end if;
+  if p_worker_type not in ('employee','contractor') then raise exception 'invalid_worker_type'; end if;
+  -- Revalidate after potentially blocking relation lock; hold active membership
+  -- until commit. Independent role-policy revocation is still not certified.
+  lock table public.people_workers in row exclusive mode;
+  perform 1 from public.organization_members
+    where org_id=p_org_id and user_id=auth.uid() and status='active'
+    for share;
+  if not found or not public.has_identity_permission(p_org_id,'hr.write') then
+    raise exception 'hr_write_required';
+  end if;
+  insert into public.people_workers(org_id,full_name,email,department,job_title,worker_type,created_by)
+  values(p_org_id,btrim(p_full_name),nullif(btrim(coalesce(p_email,'')),''),nullif(btrim(coalesce(p_department,'')),''),
+    nullif(btrim(coalesce(p_job_title,'')),''),p_worker_type,auth.uid())
+  returning id into v_id;
+  return v_id;
+end $$;

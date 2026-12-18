@@ -164,7 +164,10 @@ def run_remaining_concurrency(query, sql, request, check, snapshot,
                         holder.wait()
                 holder.stdin.close()
             status, obj = future.result(timeout=16)
-        check(concurrent_denial_proven(status, obj, expected, before, snapshot()),
+        after = snapshot()
+        expected_denial = isinstance(obj, dict) and obj.get('message') in expected
+        print(f'FULL_RPC_CONCURRENT_RESULT {rpc} http={status} expected_denial={expected_denial} state_unchanged={before == after}', flush=True)
+        check(concurrent_denial_proven(status, obj, expected, before, after),
               'CONCURRENT_MUTATION_OR_UNCLASSIFIED_DENIAL_' + rpc)
         passed.add(rpc)
         print('FULL_RPC_CONCURRENT_REVOCATION_OK ' + rpc, flush=True)
