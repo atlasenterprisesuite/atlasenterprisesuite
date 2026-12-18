@@ -446,8 +446,10 @@
   gap:12px;
 }
 
-.atlas-ai-status-panel-head>div{
+.atlas-ai-status-panel-title{
   display:grid;
+  min-width:0;
+  overflow-wrap:anywhere;
   gap:2px;
 }
 
@@ -611,11 +613,16 @@
 }
 
 .atlas-ai-provider-list span{
+  min-width:0;
+  overflow-wrap:anywhere;
   color:#a4a4ac;
   font-size:.68rem;
 }
 
 .atlas-ai-provider-list strong{
+  min-width:0;
+  text-align:right;
+  overflow-wrap:anywhere;
   color:#c99b62;
   font-size:.64rem;
   font-weight:600;
@@ -1945,4 +1952,29 @@
 
 .atlas-ai-diarization-toggle:has(input:disabled){
   opacity:.66;
+}
+
+/* Local, explicit character repair: never sends or rewrites stored messages. */
+.atlas-ai-encoding-repair{
+  align-self:flex-start;
+  max-width:100%;
+  min-height:44px;
+  margin-top:4px;
+  padding:6px 10px;
+  border:1px solid var(--atlas-ai-border);
+  border-radius:8px;
+  background:var(--atlas-ai-surface);
+  color:var(--atlas-ai-accent);
+  font-size:.8rem;
+  text-align:start;
+  white-space:normal;
+}
+
+.atlas-ai-encoding-repair:focus-visible{
+  outline:2px solid var(--atlas-ai-accent);
+  outline-offset:2px;
+}
+
+.atlas-ai-draft-repair{
+  margin:4px 8px;
 }
