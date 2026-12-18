@@ -85,9 +85,39 @@ export function rankCreativeEngines(
   mediaKind: CreativeMediaKind
 ): CreativeEngineReadiness[] {
   const rank = new Map(CREATIVE_EXECUTION_ORDER.map((value, index) => [value, index]));
-  return engines
+  const unique = new Map<CreativeEngineId, CreativeEngineReadiness>();
+  const conflicts = new Set<CreativeEngineId>();
+  for (const engine of engines) {
+    const normalized = {
+      ...engine,
+      ready: engine.ready && engine.connectionState === 'ready'
+    };
+    const previous = unique.get(engine.engineId);
+    if (!previous) {
+      unique.set(engine.engineId, normalized);
+    } else if (
+      previous.executionClass !== normalized.executionClass ||
+      previous.connectionState !== normalized.connectionState ||
+      previous.ready !== normalized.ready ||
+      previous.lastVerifiedAt !== normalized.lastVerifiedAt ||
+      JSON.stringify([...previous.mediaKinds].sort()) !== JSON.stringify([...normalized.mediaKinds].sort()) ||
+      JSON.stringify([...previous.capabilityNotes].sort()) !== JSON.stringify([...normalized.capabilityNotes].sort())
+    ) {
+      conflicts.add(engine.engineId);
+      unique.set(engine.engineId, {
+        ...previous,
+        mediaKinds: [...new Set([...previous.mediaKinds, ...normalized.mediaKinds])],
+        ready: false,
+        connectionState: 'error',
+        lastVerifiedAt: null
+      });
+    }
+  }
+  return [...unique.values()]
+    .map(engine => conflicts.has(engine.engineId)
+      ? { ...engine, ready: false, connectionState: 'error' as const, lastVerifiedAt: null }
+      : engine)
     .filter(engine => engine.mediaKinds.includes(mediaKind))
-    .slice()
     .sort((left, right) => {
       if (left.ready !== right.ready) return left.ready ? -1 : 1;
       return (rank.get(left.executionClass) ?? 99) - (rank.get(right.executionClass) ?? 99);

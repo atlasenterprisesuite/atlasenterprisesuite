@@ -2,5 +2,10 @@
   "version": 2,
   "framework": "vite",
   "buildCommand": "npm run build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "git": {
+    "deploymentEnabled": {
+      "feat/creative-os-sovereign-gates-777-20261028": false
+    }
+  }
 }
