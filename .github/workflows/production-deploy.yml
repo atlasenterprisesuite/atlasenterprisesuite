@@ -13,7 +13,7 @@ on:
 
 concurrency:
   # Exact-SHA isolation prevents unrelated PR/main runs from cancelling a pending readiness proof.
-  group: atlas-production-readiness-${{ github.sha }}
+  group: atlas-production-readiness-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -23,16 +23,28 @@ jobs:
   verify-build-readiness:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      ATLAS_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checked-out source SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ATLAS_SOURCE_SHA" || { echo "::error::Readiness checkout SHA mismatch"; exit 1; }
+          echo "ATLAS readiness source SHA: $ATLAS_SOURCE_SHA"
 
       - name: Verify Sentinel Shield and block P0 secrets in changed sources
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
         shell: bash
         run: |
+          export GITHUB_SHA="$ATLAS_SOURCE_SHA"
           python3 -m unittest discover -s tools/atlas-sentinel-shield -p 'test_*.py'
           bash -n tools/atlas-sentinel-shield/ci-gate.sh
           bash tools/atlas-sentinel-shield/ci-gate.sh
@@ -49,6 +61,7 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before || '' }}
         run: |
           set -euo pipefail
+          export GITHUB_SHA="$ATLAS_SOURCE_SHA"
 
           BASE_SHA=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -103,12 +116,15 @@ jobs:
         run: npm ci
 
       - name: Verify complete repository
-        run: npm run verify:all
+        run: |
+          export GITHUB_SHA="$ATLAS_SOURCE_SHA"
+          npm run verify:all
 
       - name: Record Supabase-first readiness boundary
         run: |
           {
             echo "## ATLAS Supabase-first readiness gate"
+            echo "- Source commit SHA: $ATLAS_SOURCE_SHA"
             echo "- Canonical source validation: passed"
             echo "- Dependency security audit: passed"
             echo "- Typecheck: passed"
