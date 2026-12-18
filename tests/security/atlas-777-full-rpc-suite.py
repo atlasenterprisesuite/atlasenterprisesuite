@@ -44,6 +44,134 @@ TABLES = (
 )
 
 
+
+# Lock business relations in SHARE mode (allows reads, blocks writes).
+# Use the original row-lock scenario for payroll_upsert_line; lock the actual
+# existing row for transition RPCs and federal determination when applicable.
+# The readiness RPC has no business write: block its permission lookup instead.
+# This map is independent of the RPC fixture list so missing coverage fails closed.
+CONCURRENT_LOCKS = {
+    'people_create_worker': ('people_workers', None),
+    'people_update_worker': ('people_workers', 'p_worker_id'),
+    'people_create_time_entry': ('people_time_entries', None),
+    'people_transition_time_entry': ('people_time_entries', 'p_entry_id'),
+    'people_create_requisition': ('people_requisitions', None),
+    'people_create_candidate': ('people_candidates', None),
+    'people_create_application': ('people_applications', None),
+    'people_transition_application': ('people_applications', 'p_application_id'),
+    'people_set_compensation': ('people_compensation', None),
+    'people_set_deduction': ('people_deductions', None),
+    'payroll_create_schedule': ('payroll_schedules', None),
+    'payroll_create_run': ('payroll_runs', None),
+    'payroll_upsert_line': ('payroll_runs', 'p_run_id'),
+    'payroll_transition_run': ('payroll_runs', 'p_run_id'),
+    'payroll_record_federal_w4_election': ('payroll_federal_w4_elections', None),
+    'payroll_determine_us_federal_2026': ('payroll_runs', 'p_run_id'),
+    'care_create_participant': ('care_people', None),
+    'care_create_caregiver': ('care_caregivers', None),
+    'care_create_plan': ('care_plans', None),
+    'care_create_time_entry': ('care_time_entries', None),
+    'care_transition_time_entry': ('care_time_entries', 'p_entry_id'),
+    'care_get_capability_readiness': ('identity_role_permissions', None),
+}
+
+
+def concurrent_lock_sql(name, args):
+    table, row_key = CONCURRENT_LOCKS[name]
+    if row_key:
+        row = str(uuid.UUID(args[row_key]))
+        org = str(uuid.UUID(args['p_org_id']))
+        # A missing fixture is not a valid lock. Assert inside the holder
+        # transaction before it becomes idle, without creating any DB object.
+        return (f"DO $$ BEGIN PERFORM id FROM public.{table} "
+                f"WHERE id='{row}' AND org_id='{org}' FOR UPDATE; "
+                "IF NOT FOUND THEN RAISE EXCEPTION 'P0_CONCURRENT_LOCK_ROW_MISSING'; "
+                "END IF; END $$;")
+    mode = 'ACCESS EXCLUSIVE' if name == 'care_get_capability_readiness' else 'SHARE'
+    return f'LOCK TABLE public.{table} IN {mode} MODE;'
+
+
+def concurrent_denial_proven(status, obj, expected, before, after):
+    # Never count a timeout, generic failure, a successful read, or a mutation.
+    return (status in (400, 401, 403) and isinstance(obj, dict)
+            and obj.get('message') in expected and before == after)
+
+
+def run_remaining_concurrency(query, sql, request, check, snapshot,
+                              revocations, token, user, org_a, pg, work):
+    check(set(CONCURRENT_LOCKS) == set(SIGNATURES), 'CONCURRENT_LOCK_INVENTORY')
+    check(len(revocations) == len(SIGNATURES)
+          and {item[0] for item in revocations} == set(SIGNATURES),
+          'CONCURRENT_FIXTURE_INVENTORY')
+    user = str(uuid.UUID(user))
+    org_a = str(uuid.UUID(org_a))
+    membership = f"org_id='{org_a}' AND user_id='{user}'"
+    # Original payroll row-lock test is already executed above. Do not rerun
+    # it here or silently replace its stricter assertion.
+    passed = {'payroll_upsert_line'}
+    for rpc, args, expected in revocations:
+        if rpc in passed:
+            continue
+        sql('-qc', f"UPDATE public.organization_members SET status='active' WHERE {membership};")
+        check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'active',
+              'CONCURRENT_RESTORE_' + rpc)
+        before = snapshot()
+        app = 'atlas_777_concurrent_' + uuid.uuid4().hex[:12]
+        holder = subprocess.Popen(
+            ['psql','-X','-Atq','--no-password','-v','ON_ERROR_STOP=1'],
+            env=dict(pg, PGAPPNAME=app), cwd=work, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def wait_for(statement):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                found = query(statement)
+                if found:
+                    return found
+                if holder.poll() is not None:
+                    return None
+                time.sleep(0.1)
+            return None
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            try:
+                holder.stdin.write('BEGIN; ' + concurrent_lock_sql(rpc, args) + '\n')
+                holder.stdin.flush()
+                pid = wait_for(f"SELECT pid FROM pg_stat_activity WHERE application_name='{app}' AND state='idle in transaction'")
+                check(pid is not None and pid.isdigit(), 'CONCURRENT_HOLDER_' + rpc)
+                future = executor.submit(request, '/rest/v1/rpc/' + rpc, token, args)
+                # Match the actual RPC backend, not an unrelated blocked session.
+                blocker = (f"SELECT pid FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid)) "
+                           f"AND strpos(query,'{rpc}')>0 AND wait_event_type='Lock' LIMIT 1")
+                waiter = wait_for(blocker)
+                check(waiter is not None and waiter.isdigit() and not future.done(),
+                      'CONCURRENT_WAITER_' + rpc)
+                # Separate short-lived session: if authority serialization
+                # prevents revocation from committing, do not count a PASS.
+                sql('-qc', f"SET lock_timeout='2s'; UPDATE public.organization_members SET status='suspended' WHERE {membership};")
+                check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'suspended',
+                      'CONCURRENT_REVOCATION_COMMIT_' + rpc)
+                check(query(blocker) == waiter and not future.done(),
+                      'CONCURRENT_RELEASE_ORDER_' + rpc)
+                print('FULL_RPC_CONCURRENT_REVOCATION_COMMITTED_BEFORE_RELEASE ' + rpc, flush=True)
+            finally:
+                # Always release the blocker, including failed observations.
+                if holder.poll() is None:
+                    try:
+                        holder.stdin.write("ROLLBACK;\n\\q\n")
+                        holder.stdin.flush()
+                        holder.wait(timeout=3)
+                    except (OSError, subprocess.TimeoutExpired):
+                        holder.kill()
+                        holder.wait()
+                holder.stdin.close()
+            status, obj = future.result(timeout=16)
+        check(concurrent_denial_proven(status, obj, expected, before, snapshot()),
+              'CONCURRENT_MUTATION_OR_UNCLASSIFIED_DENIAL_' + rpc)
+        passed.add(rpc)
+        print('FULL_RPC_CONCURRENT_REVOCATION_OK ' + rpc, flush=True)
+    check(passed == set(SIGNATURES), 'CONCURRENT_COVERAGE')
+    print('FULL_RPC_CONCURRENT_MEMBERSHIP_REVOCATION_COVERAGE=22/22', flush=True)
+
+
 def run_full_rpc_suite(sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work):
     """Exercises all exact signatures with genuine Auth tokens and disposable data.
     Committed membership revocation is checked separately from concurrent revocation.
@@ -274,3 +402,6 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
     check(acl_count == '224', 'DOMAIN_TABLE_ACL_MATRIX_' + acl_count)
     print('FULL_RPC_DOMAIN_TABLE_ACL_MATRIX_OK=224/224', flush=True)
     print('FULL_RPC_22_COMMITTED_REVOCATION_AND_CATALOG_OK; FULL_CONCURRENCY_AND_INTEGRATION_REMAIN_OPEN', flush=True)
+    run_remaining_concurrency(query, sql, request, check, snapshot,
+                              revocations, token, user, org_a, pg, work)
+    print('FULL_RPC_MEMBERSHIP_CONCURRENCY_ONLY; POLICY_OVERRIDE_AND_INTEGRATION_REMAIN_OPEN', flush=True)

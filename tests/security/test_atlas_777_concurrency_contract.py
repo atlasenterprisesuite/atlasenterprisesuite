@@ -1,0 +1,72 @@
+"""Offline contract tests only; no PostgreSQL or Auth runtime proof."""
+import importlib.util
+import os
+from pathlib import Path
+import unittest
+import uuid
+
+path = Path(os.environ.get("ATLAS_SUITE_PATH", Path(__file__).with_name("atlas-777-full-rpc-suite.py")))
+spec = importlib.util.spec_from_file_location("atlas_rpc_suite", path)
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
+
+
+class ConcurrencyContract(unittest.TestCase):
+    def setUp(self):
+        self.org = str(uuid.uuid4())
+        self.row = str(uuid.uuid4())
+
+    def test_complete_inventory(self):
+        self.assertEqual(set(suite.CONCURRENT_LOCKS), set(suite.SIGNATURES))
+        self.assertEqual(len(suite.CONCURRENT_LOCKS), 22)
+
+    def test_every_lock_is_specific_and_scoped(self):
+        for name, (table, key) in suite.CONCURRENT_LOCKS.items():
+            with self.subTest(rpc=name):
+                args = {"p_org_id": self.org}
+                if key:
+                    args[key] = self.row
+                sql = suite.concurrent_lock_sql(name, args)
+                self.assertIn("public." + table, sql)
+                if key:
+                    self.assertIn("FOR UPDATE", sql)
+                    self.assertIn(self.row, sql)
+                    self.assertIn(self.org, sql)
+                    self.assertIn("P0_CONCURRENT_LOCK_ROW_MISSING", sql)
+                elif name == "care_get_capability_readiness":
+                    self.assertIn("ACCESS EXCLUSIVE", sql)
+                else:
+                    self.assertIn("IN SHARE MODE", sql)
+
+    def test_bad_uuid_rejected(self):
+        with self.assertRaises(ValueError):
+            suite.concurrent_lock_sql("people_update_worker", {"p_org_id": self.org, "p_worker_id": "invalid"})
+
+    def test_missing_parameter_rejected(self):
+        with self.assertRaises(KeyError):
+            suite.concurrent_lock_sql("payroll_transition_run", {"p_org_id": self.org})
+
+    def test_unknown_rpc_rejected(self):
+        with self.assertRaises(KeyError):
+            suite.concurrent_lock_sql("unknown", {})
+
+    def test_valid_denial_keeps_state(self):
+        self.assertTrue(suite.concurrent_denial_proven(400, {"message":"care_write_required"}, ("care_write_required",), "a", "a"))
+
+    def test_success_never_counts(self):
+        self.assertFalse(suite.concurrent_denial_proven(200, {"message":"care_write_required"}, ("care_write_required",), "a", "a"))
+
+    def test_generic_denial_never_counts(self):
+        self.assertFalse(suite.concurrent_denial_proven(403, {"message":"unrelated"}, ("care_write_required",), "a", "a"))
+
+    def test_timeout_never_counts(self):
+        self.assertFalse(suite.concurrent_denial_proven(504, {"message":"care_write_required"}, ("care_write_required",), "a", "a"))
+
+    def test_mutation_never_counts(self):
+        self.assertFalse(suite.concurrent_denial_proven(400, {"message":"care_write_required"}, ("care_write_required",), "a", "b"))
+
+    def test_non_object_error_never_counts(self):
+        self.assertFalse(suite.concurrent_denial_proven(403, None, ("care_write_required",), "a", "a"))
+
+if __name__ == "__main__":
+    unittest.main()
