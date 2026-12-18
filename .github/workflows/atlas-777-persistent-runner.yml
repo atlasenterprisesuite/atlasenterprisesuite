@@ -1,4 +1,5 @@
 name: ATLAS 777 Persistent Runner
+run-name: ATLAS 777 [${{ inputs.module || 'global' }}]
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +8,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: Inventory and validate without deploying
+        description: Restore and inspect only; disable explicitly to run validation
         required: true
         default: true
         type: boolean
@@ -17,7 +18,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: atlas-777-${{ inputs.module || 'scheduled-audit' }}
+  group: atlas-777-${{ inputs.module || 'global' }}
   cancel-in-progress: false
 jobs:
   inventory:
@@ -27,46 +28,28 @@ jobs:
       ATLAS_MODULE: ${{ inputs.module || 'global' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-      - name: Initialize ledger
-        run: node scripts/atlas-777-runner.mjs
-      - name: Install dependencies
-        run: npm ci
-      - name: Run unit tests
-        id: unit
-        run: npm run test:unit
-      - name: Record unit test evidence
-        if: steps.unit.outcome == 'success'
+      - name: Verify runner contracts
+        run: node --test tests/node/atlas-777-runner.test.mjs
+      - name: Restore verified ledger
+        id: restore
         env:
-          ATLAS_PHASE: '7'
-          ATLAS_STEP_RESULT: ${{ steps.unit.outcome }}
-        run: node scripts/atlas-777-runner.mjs
-      - name: Run integration tests
-        id: integration
-        run: npm run test:integration
-      - name: Record integration evidence
-        if: steps.integration.outcome == 'success'
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/atlas-777-runner.mjs restore
+      - name: Execute authorized validation queue
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false
         env:
-          ATLAS_PHASE: '8'
-          ATLAS_STEP_RESULT: ${{ steps.integration.outcome }}
-        run: node scripts/atlas-777-runner.mjs
-      - name: Verify types
-        run: npm run typecheck
-      - name: Build
-        run: npm run build
-      - name: Record successful CI gate
-        env:
-          ATLAS_PHASE: '11'
-          ATLAS_STEP_RESULT: success
-        run: node scripts/atlas-777-runner.mjs
-      - name: Save evidence, including failed runs
-        if: always()
+          ATLAS_EXECUTION_AUTHORIZED: 'true'
+        run: node scripts/atlas-777-runner.mjs execute
+      - name: Save evidence, including failed or interrupted queues
+        if: always() && steps.restore.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: atlas-777-evidence-${{ github.run_id }}
-          path: artifacts/atlas-777/
+          name: atlas-777-evidence-${{ env.ATLAS_MODULE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/atlas-777/ledger.json
           if-no-files-found: error
           retention-days: 30
