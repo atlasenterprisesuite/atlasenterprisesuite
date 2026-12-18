@@ -94,3 +94,29 @@ begin
   returning id into v_id;
   return v_id;
 end $$;
+
+-- D019: repair observed unauthorized update in run 50278877257.
+create or replace function public.people_update_worker(
+  p_org_id uuid,p_worker_id uuid,p_full_name text,p_email text,p_department text,p_job_title text,p_status text
+) returns uuid language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+  if auth.uid() is null then raise exception 'authentication_required'; end if;
+  if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
+  if p_status not in ('active','leave','terminated') then raise exception 'invalid_worker_status'; end if;
+  -- Revalidate authorization after the business row lock. Preserve tenant scope.
+  perform 1 from public.people_workers
+    where id=p_worker_id and org_id=p_org_id for update;
+  if not found then raise exception 'worker_not_found'; end if;
+  perform 1 from public.organization_members
+    where org_id=p_org_id and user_id=auth.uid() and status='active'
+    for share;
+  if not found or not public.has_identity_permission(p_org_id,'hr.write') then
+    raise exception 'hr_write_required';
+  end if;
+  update public.people_workers set full_name=btrim(p_full_name),email=nullif(btrim(coalesce(p_email,'')),''),
+    department=nullif(btrim(coalesce(p_department,'')),''),job_title=nullif(btrim(coalesce(p_job_title,'')),''),
+    status=p_status
+  where id=p_worker_id and org_id=p_org_id;
+  if not found then raise exception 'worker_not_found'; end if;
+  return p_worker_id;
+end $$;

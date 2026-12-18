@@ -32,6 +32,22 @@ class ConcurrencyContract(unittest.TestCase):
         self.assertIn("status='active'", body[lock:membership])
         self.assertIn("if not found or", body[membership:recheck])
 
+    def test_worker_update_revalidation_after_row_lock(self):
+        repair = Path(os.environ.get("ATLAS_REPAIR_PATH", Path(__file__).with_name("atlas-777-domain-scope-repair-candidate.sql"))).read_text()
+        start = repair.index("create or replace function public.people_update_worker(")
+        body = repair[start:repair.index("end $$;", start)]
+        initial = body.index("if not public.has_identity_permission(p_org_id,'hr.write')")
+        lock = body.index("for update;", initial)
+        membership = body.index("for share;", lock)
+        recheck = body.index("not public.has_identity_permission(p_org_id,'hr.write')", membership)
+        mutation = body.index("update public.people_workers set", recheck)
+        self.assertLess(initial, lock)
+        self.assertLess(lock, membership)
+        self.assertLess(membership, recheck)
+        self.assertLess(recheck, mutation)
+        self.assertIn("id=p_worker_id and org_id=p_org_id", body[initial:lock])
+        self.assertIn("status='active'", body[lock:membership])
+
     def test_complete_inventory(self):
         self.assertEqual(set(suite.CONCURRENT_LOCKS), set(suite.SIGNATURES))
         self.assertEqual(len(suite.CONCURRENT_LOCKS), 22)
