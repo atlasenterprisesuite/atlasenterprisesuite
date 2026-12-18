@@ -198,6 +198,7 @@ export function FuturisticEnterpriseHome() {
               <Link className="atlas-primary-action" to="/execution/manager/readiness">
                 Ejecutar verificación funcional <span aria-hidden="true">→</span>
               </Link>
+              <Link className="atlas-secondary-action" to="/analytics/executive">Abrir dashboard autenticado</Link>
               <Link className="atlas-secondary-action" to="/suite">Explorar todos los módulos</Link>
             </div>
             <p className="atlas-contract-narrative">One operating system for governed enterprise work.</p>
