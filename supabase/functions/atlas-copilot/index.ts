@@ -25,7 +25,7 @@ const LIVE='/functions/v1/atlas-live';
 const SELF='/functions/v1/atlas-copilot';
 const REPAIR='/functions/v1/atlas-repair-bridge';
 const ORACLE='/functions/v1/atlas-oracle';
-const VERSION=20;
+const VERSION=21;
 const READINESS_CACHE_TTL_MS=15_000;
 const readinessCache=new Map();
 const DEFAULT_OPENAI_MODEL=DEFAULT_MODELS.openai;
@@ -373,7 +373,7 @@ async function handleChat(req){
   const legacy=[clientLegacy,memory.text].filter(Boolean).join('\n\n').slice(0,12000);
   const {registry,providers}=await readinessFor(rt,intent);
   const router=createIntelligenceRouter({providers,allowedProviders:rt.costPolicy.allowed_providers,preferredProviders:rt.costPolicy.zero_cost_providers,taskRouting:{resolveTaskRoute},costPolicy:rt.costPolicy});
-  const council=createCouncilOrchestrator({registry,synthesizer:synthesizeCouncil});
+  const council=createCouncilOrchestrator({registry,synthesizer:synthesizeCouncil,editorialEnabled:true});
   const gateway=createIntelligenceGateway({router,registry,council,store,costPolicy:rt.costPolicy,toolGateway:createToolGateway(),classifier:classifyTask,authorizeContext:async()=>(await contextFor(req,body?.organization_id)).context});
   const request=body?.context!==undefined&&body?.module===undefined
     ?{module:'workbench',intent:'balanced',mode,message,capabilities_requested:['generation'],client_metadata:{legacy_context_present:Boolean(legacy),atlas_memory_records:memory.recordIds},legacy_context:legacy}

@@ -45,7 +45,7 @@ function aggregateUsage(contributions){return {by_provider:Object.fromEntries(co
 function aggregateProvenance(contributions){return contributions.flatMap(item=>(item.provenance||[]).map(source=>({provider:item.provider,source})));}
 function aggregateToolCalls(contributions){return contributions.flatMap(item=>(item.tool_calls||[]).map(call=>({...call,provider:item.provider})));}
 
-export function createCouncilOrchestrator({registry,synthesizer,participants}={}){
+export function createCouncilOrchestrator({registry,synthesizer,participants,editorialEnabled=typeof synthesizer!=='function'}={}){
   if(!registry)throw new TypeError('council_registry_required');
   const participantEntries=Object.entries(participants||{}).filter(([id])=>PARTICIPANT_IDS.includes(id));
   async function runProvider(id, councilProviders, {context,route,instructions,input,max_output_tokens}){
@@ -222,5 +222,5 @@ export function createCouncilOrchestrator({registry,synthesizer,participants}={}
     // synthesis that marks unresolved parts, never a claimed consensus.
     return {provider:'atlas-council',model:null,strategy:'parallel',review:null,text,contributions,failures,capabilities_used:[...(route?.capabilities||['generation'])],usage,provenance,tool_calls,synthesis,fallback_used,fallback_attempts:fallbackAttempts,participants_included};
   }
-  return Object.freeze({execute});
+  return Object.freeze({execute,editorialEnabled:editorialEnabled===true});
 }

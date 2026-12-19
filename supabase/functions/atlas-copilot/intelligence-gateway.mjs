@@ -158,7 +158,7 @@ export function createIntelligenceGateway({router,provider,registry,council,stor
       if(route.mode==='council'){
         if(!council)throw fail('capability_unavailable',503,{mode:'council'});
         await reauthorize();
-        const strategy=normalized.dialogue_turns!==null?'dialogue':route.providers.length===2&&route.providers.includes('openai')&&route.providers.includes('gemini')&&!(route.fallback_providers||[]).length?'editorial':'parallel';
+        const strategy=normalized.dialogue_turns!==null?'dialogue':council.editorialEnabled===true&&route.providers.length===2&&route.providers.includes('openai')&&route.providers.includes('gemini')&&!(route.fallback_providers||[]).length?'editorial':'parallel';
         if(strategy==='editorial'&&typeof store.appendAuditEvent!=='function')throw fail('audit_unavailable',503,{strategy});
         const safeFallbacks=(route.fallback_providers||[]).filter(id=>evaluateIntelligenceCostPolicy({mode:'council',providers:[...route.providers,id],policy:effectiveCostPolicy}).decision==='allow');
         result=await council.execute({providerIds:route.providers,fallbackProviderIds:safeFallbacks,context:principal,route,instructions,input:history,max_output_tokens:3000,strategy,authorizeTurn:async()=>{await reauthorize();return principal;},signal,...(strategy==='dialogue'?{dialogue_turns:normalized.dialogue_turns,costPolicy:effectiveCostPolicy}:{})});
