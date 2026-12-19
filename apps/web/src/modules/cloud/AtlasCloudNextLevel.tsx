@@ -102,8 +102,10 @@ export function CloudSubnav() {
     <nav className="atlas-cloud-subnav" aria-label="Atlas Cloud control surfaces">
       <Link to="/cloud">Overview</Link>
       <Link to="/cloud/api-explorer">API Explorer</Link>
+      <Link to="/cloud/api-keys">API Keys</Link>
       <Link to="/cloud/observability">Observability</Link>\n      <Link to="/cloud/runtime-integrity">Runtime Integrity</Link>
       <Link to="/cloud/resources">Resource Manager</Link>
+      <Link to="/cloud/kickoff">Kick-off</Link>
       <Link to="/cloud/domains">Domains & DNS</Link>
       <Link to="/cloud/service-graph">Service Graph</Link>
       <Link to="/cloud/releases">Releases</Link>
@@ -329,7 +331,8 @@ export function AtlasCloudResourceManager() {
   const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', priority: 'medium' });
+  const [kickoffNote, setKickoffNote] = useState('');
+  const [form, setForm] = useState({ name: '', description: '', priority: 'medium', project_type: 'general' });
 
   async function load() {
     setError('');
@@ -348,12 +351,18 @@ export function AtlasCloudResourceManager() {
     event.preventDefault();
     setCreating(true);
     setError('');
+    setKickoffNote('');
     try {
-      await cloudRequest('project-create', {
+      const created = await cloudRequest<{ kickoff?: { enqueued?: boolean; run_id?: string | null; error?: string | null } }>('project-create', {
         method: 'POST',
         body: JSON.stringify(form)
       });
-      setForm({ name: '', description: '', priority: 'medium' });
+      if (created.kickoff?.enqueued) {
+        setKickoffNote('Kick-off enqueued: templates will be copied into the project folder within two minutes.');
+      } else if (created.kickoff) {
+        setKickoffNote(`Kick-off was not enqueued (${created.kickoff.error || 'no template set'}). The project was created; the run can be retried from Project Kick-off.`);
+      }
+      setForm({ name: '', description: '', priority: 'medium', project_type: 'general' });
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'project_create_failed');
@@ -458,7 +467,17 @@ export function AtlasCloudResourceManager() {
                 <option value="critical">Critical</option>
               </select>
             </label>
+            <label>
+              <span>Project type (kick-off template set)</span>
+              <input
+                maxLength={40}
+                value={form.project_type}
+                onChange={(event) => setForm((current) => ({ ...current, project_type: event.target.value }))}
+                placeholder="general"
+              />
+            </label>
             <button type="submit" disabled={creating}>{creating ? 'Creating…' : 'Create project'}</button>
+            {kickoffNote ? <StatePanel title="Project kick-off" body={kickoffNote} tone="neutral" /> : null}
           </form>
         </article>
 

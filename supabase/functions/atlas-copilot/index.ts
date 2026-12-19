@@ -10,6 +10,10 @@ import {createOpenAICompatibleChatAdapter} from './openai-compatible-chat-adapte
 import {createCodexSovereignAdapter} from './codex-sovereign-adapter.mjs';
 import {createProviderRegistry} from './provider-registry.mjs';
 import {createCouncilOrchestrator} from './council-orchestrator.mjs';
+import {synthesizeCouncil} from './council-synthesizer.mjs';
+import {classifyTask} from './task-classifier.mjs';
+import {resolveTaskRoute} from './task-routing.mjs';
+import {DEFAULT_BASE_URLS,DEFAULT_BEDROCK_ENDPOINT,DEFAULT_BEDROCK_REGION,DEFAULT_MODELS,PROVIDER_IDS} from './provider-defaults.mjs';
 import {createToolGateway} from './tool-gateway.mjs';
 import {detectOracleIntent} from './oracle-intent.mjs';
 import {renderAtlasCopilotPage} from './ui.mjs';
@@ -21,26 +25,23 @@ const LIVE='/functions/v1/atlas-live';
 const SELF='/functions/v1/atlas-copilot';
 const REPAIR='/functions/v1/atlas-repair-bridge';
 const ORACLE='/functions/v1/atlas-oracle';
-const VERSION=17;
+const VERSION=20;
 const READINESS_CACHE_TTL_MS=15_000;
 const readinessCache=new Map();
-const PROVIDER_IDS=['atlas-local','openai','bedrock','gemini','anthropic','grok','deepseek','mistral','qwen','codex-sovereign'];
-const DEFAULT_OPENAI_MODEL='gpt-6-astra';
-const DEFAULT_BEDROCK_REGION='us-west-2';
-const DEFAULT_BEDROCK_ENDPOINT='runtime';
-const DEFAULT_BEDROCK_RUNTIME_MODEL='us.openai.gpt-6-astra';
-const DEFAULT_BEDROCK_MANTLE_MODEL='openai.gpt-6-astra';
-const DEFAULT_GEMINI_MODEL='gemini-3.8-flash';
-const DEFAULT_ANTHROPIC_MODEL='claude-sonnet-5-5';
-const DEFAULT_GROK_MODEL='grok-4.7';
-const DEFAULT_DEEPSEEK_FAST_MODEL='deepseek-flash';
-const DEFAULT_DEEPSEEK_MODEL='deepseek-v4-pro';
-const DEFAULT_MISTRAL_MODEL='mistral-large-latest';
-const DEFAULT_QWEN_MODEL='qwen-plus';
-const DEFAULT_GROK_BASE_URL='https://api.x.ai/v1';
-const DEFAULT_DEEPSEEK_BASE_URL='https://api.deepseek.com';
-const DEFAULT_MISTRAL_BASE_URL='https://api.mistral.ai/v1';
-const DEFAULT_QWEN_BASE_URL='https://dashscope-us.aliyuncs.com/compatible-mode/v1';
+const DEFAULT_OPENAI_MODEL=DEFAULT_MODELS.openai;
+const DEFAULT_BEDROCK_RUNTIME_MODEL=DEFAULT_MODELS.bedrock_runtime;
+const DEFAULT_BEDROCK_MANTLE_MODEL=DEFAULT_MODELS.bedrock_mantle;
+const DEFAULT_GEMINI_MODEL=DEFAULT_MODELS.gemini;
+const DEFAULT_ANTHROPIC_MODEL=DEFAULT_MODELS.anthropic;
+const DEFAULT_GROK_MODEL=DEFAULT_MODELS.grok;
+const DEFAULT_DEEPSEEK_FAST_MODEL=DEFAULT_MODELS.deepseek_fast;
+const DEFAULT_DEEPSEEK_MODEL=DEFAULT_MODELS.deepseek;
+const DEFAULT_MISTRAL_MODEL=DEFAULT_MODELS.mistral;
+const DEFAULT_QWEN_MODEL=DEFAULT_MODELS.qwen;
+const DEFAULT_GROK_BASE_URL=DEFAULT_BASE_URLS.grok;
+const DEFAULT_DEEPSEEK_BASE_URL=DEFAULT_BASE_URLS.deepseek;
+const DEFAULT_MISTRAL_BASE_URL=DEFAULT_BASE_URLS.mistral;
+const DEFAULT_QWEN_BASE_URL=DEFAULT_BASE_URLS.qwen;
 
 function clean(value){return typeof value==='string'&&value.trim()?value.trim():null;}
 function profileModels(sharedName,fastName,balancedName,deepName,legacySharedName=null,defaultModel=null){
@@ -123,6 +124,7 @@ function runtime(){
   const diarizationProvider=clean(Deno.env.get('ATLAS_DIARIZATION_PROVIDER'))||'atlas-local-diarization';
   const diarizationModel=clean(Deno.env.get('ATLAS_DIARIZATION_MODEL'));
   const costPolicy={
+    dialogue_enabled:boolEnv('ATLAS_AI_DIALOGUE_ENABLED',false),
     allowed_providers:csvEnv('ATLAS_AI_ALLOWED_PROVIDERS').filter(id=>PROVIDER_IDS.includes(id)),
     zero_cost_providers:(()=>{const ids=csvEnv('ATLAS_AI_ZERO_COST_PROVIDERS').filter(id=>PROVIDER_IDS.includes(id));return ids.length?ids:['atlas-local'];})(),
     enforce_zero_cost:boolEnv('ATLAS_AI_ENFORCE_ZERO_COST',true),
@@ -330,8 +332,8 @@ async function approvedMemoryForAssistant(rt,context,{message,module}={}){
 }
 async function handleUsage(req){const rt=runtime(),resolved=await contextFor(req),store=storeFor(rt.serviceRoleKey),url=new URL(req.url),days=Math.min(90,Math.max(1,Number(url.searchParams.get('days'))||30)),summary=await store.usageSummary({context:resolved.context,days});return json({ok:true,...summary});}
 async function handleHistory(req){const rt=runtime(),resolved=await contextFor(req),store=storeFor(rt.serviceRoleKey),conversations=await store.listConversations({context:resolved.context});return json({ok:true,conversations});}
-async function handleConversation(req,url){const rt=runtime(),resolved=await contextFor(req),id=url.searchParams.get('id');if(!id)return json({ok:false,error:'invalid_input'},400);const store=storeFor(rt.serviceRoleKey),localAi=await resolveLocalAiRuntime(rt),registry=registryFor(rt,localAi),brain=createBackgroundBrain({registry,store,costPolicy:rt.costPolicy});await brain.reconcileConversation({context:resolved.context,conversationId:id}).catch(()=>[]);const conversation=await store.getConversation({context:resolved.context,id}),messages=await store.listMessages({context:resolved.context,conversation_id:id,limit:50});return json({ok:true,conversation,messages});}
-async function handleBackground(req,url){if(req.method!=='GET')return json({ok:false,error:'method_not_allowed'},405);const traceId=String(url.searchParams.get('trace_id')||'').trim();if(!traceId)return json({ok:false,error:'invalid_input'},400);const rt=runtime(),resolved=await contextFor(req),store=storeFor(rt.serviceRoleKey),localAi=await resolveLocalAiRuntime(rt),registry=registryFor(rt,localAi),brain=createBackgroundBrain({registry,store,costPolicy:rt.costPolicy});const result=await brain.poll({context:resolved.context,traceId});return json({ok:true,...result});}
+async function handleConversation(req,url){const rt=runtime(),resolved=await contextFor(req),id=url.searchParams.get('id');if(!id)return json({ok:false,error:'invalid_input'},400);const store=storeFor(rt.serviceRoleKey),localAi=await resolveLocalAiRuntime(rt),registry=registryFor(rt,localAi),brain=createBackgroundBrain({registry,store,costPolicy:rt.costPolicy,authorizeContext:async()=>(await contextFor(req)).context});await brain.reconcileConversation({context:resolved.context,conversationId:id}).catch(()=>[]);const conversation=await store.getConversation({context:resolved.context,id}),messages=await store.listMessages({context:resolved.context,conversation_id:id,limit:50});return json({ok:true,conversation,messages});}
+async function handleBackground(req,url){if(req.method!=='GET')return json({ok:false,error:'method_not_allowed'},405);const traceId=String(url.searchParams.get('trace_id')||'').trim();if(!traceId)return json({ok:false,error:'invalid_input'},400);const rt=runtime(),resolved=await contextFor(req),store=storeFor(rt.serviceRoleKey),localAi=await resolveLocalAiRuntime(rt),registry=registryFor(rt,localAi),brain=createBackgroundBrain({registry,store,costPolicy:rt.costPolicy,authorizeContext:async()=>(await contextFor(req)).context});const result=await brain.poll({context:resolved.context,traceId});return json({ok:true,...result});}
 async function handleStatus(req){
   const rt=runtime(),resolved=await contextFor(req),{providers,localAi}=await readinessFor(rt,'balanced',true),diarization=await diarizationReadiness(rt,localAi);
   const openai=providers.find(p=>p.id==='openai');
@@ -358,21 +360,30 @@ async function handleChat(req){
   if(req.method!=='POST')return json({ok:false,error:'method_not_allowed'},405);
   const body=await parseJson(req),resolved=await contextFor(req,body?.organization_id),rt=runtime(),store=storeFor(rt.serviceRoleKey),message=String(body?.message||'').trim();
   if(!message)return json({ok:false,error:'invalid_input'},400);
-  const oracleIntent=detectOracleIntent(message);
+  if(body?.dialogue_turns!==undefined){
+    if(![2,4].includes(body.dialogue_turns)||body.mode!=='council')return json({ok:false,error:'invalid_dialogue_turns'},400);
+    if(rt.costPolicy.dialogue_enabled!==true||rt.costPolicy.enforce_zero_cost!==true||!['openai','gemini'].every(id=>rt.costPolicy.zero_cost_providers.includes(id)))return json({ok:false,error:'dialogue_disabled'},403);
+    if(body.execution_mode==='background')return json({ok:false,error:'dialogue_requires_interactive'},400);
+  }
+  const oracleIntent=body?.dialogue_turns===undefined?detectOracleIntent(message):null;
   if(oracleIntent)return await handleOracle(req,body,message,oracleIntent,resolved);
   const requestedModule=body?.context!==undefined&&body?.module===undefined?'workbench':String(body?.module||'atlas');
   const clientLegacy=String(body?.context||'').trim().slice(0,4000),intent=String(body?.intent||'balanced'),mode=String(body?.mode||'auto'),requestedExecutionMode=String(body?.execution_mode||'auto'),executionMode=['auto','interactive','background'].includes(requestedExecutionMode)?requestedExecutionMode:'auto';
   const memory=await approvedMemoryForAssistant(rt,resolved.context,{message,module:requestedModule});
   const legacy=[clientLegacy,memory.text].filter(Boolean).join('\n\n').slice(0,12000);
   const {registry,providers}=await readinessFor(rt,intent);
-  const router=createIntelligenceRouter({providers,allowedProviders:rt.costPolicy.allowed_providers,preferredProviders:rt.costPolicy.zero_cost_providers});
-  const council=createCouncilOrchestrator({registry});
-  const gateway=createIntelligenceGateway({router,registry,council,store,costPolicy:rt.costPolicy,toolGateway:createToolGateway()});
+  const router=createIntelligenceRouter({providers,allowedProviders:rt.costPolicy.allowed_providers,preferredProviders:rt.costPolicy.zero_cost_providers,taskRouting:{resolveTaskRoute},costPolicy:rt.costPolicy});
+  const council=createCouncilOrchestrator({registry,synthesizer:synthesizeCouncil});
+  const gateway=createIntelligenceGateway({router,registry,council,store,costPolicy:rt.costPolicy,toolGateway:createToolGateway(),classifier:classifyTask,authorizeContext:async()=>(await contextFor(req,body?.organization_id)).context});
   const request=body?.context!==undefined&&body?.module===undefined
     ?{module:'workbench',intent:'balanced',mode,message,capabilities_requested:['generation'],client_metadata:{legacy_context_present:Boolean(legacy),atlas_memory_records:memory.recordIds},legacy_context:legacy}
     :{module:body?.module||'atlas',intent,mode,message,conversation_id:body?.conversation_id||null,capabilities_requested:Array.isArray(body?.capabilities_requested)?body.capabilities_requested:['generation'],client_metadata:{...(body?.client_metadata&&typeof body.client_metadata==='object'?body.client_metadata:{}),atlas_memory_records:memory.recordIds},legacy_context:legacy};
-  if(shouldRunInBackground({executionMode,message,profile:intent})){
-    const brain=createBackgroundBrain({router,registry,store,costPolicy:rt.costPolicy,runDetached:edgeBackgroundRunner()});
+  if(body?.dialogue_turns!==undefined){
+    if(executionMode==='background')return json({ok:false,error:'dialogue_requires_interactive'},400);
+    Object.assign(request,{dialogue_turns:body.dialogue_turns});
+  }
+  if(body?.dialogue_turns===undefined&&shouldRunInBackground({executionMode,message,profile:intent})){
+    const brain=createBackgroundBrain({router,registry,store,costPolicy:rt.costPolicy,runDetached:edgeBackgroundRunner(),authorizeContext:async()=>(await contextFor(req,body?.organization_id)).context});
     try{
       const background=await brain.start({context:resolved.context,request});
       return json({ok:true,...background,text:background.text||'',provider_state:'verified_for_request',provider_readiness:providers,memory:{approved_records_used:memory.recordIds.length,record_ids:memory.recordIds},execution:{repositoryMutation:false,repairQueue:'available',mode:'background'}},background.status==='completed'?200:202);
@@ -380,7 +391,7 @@ async function handleChat(req){
       if(executionMode==='background'||error?.code!=='background_provider_unavailable')throw error;
     }
   }
-  const result=await gateway.execute({context:resolved.context,request});
+  const result=await gateway.execute({context:resolved.context,request,signal:req.signal});
   return json({ok:true,...result,text:result.output,provider_state:'verified_for_request',provider_readiness:providers,memory:{approved_records_used:memory.recordIds.length,record_ids:memory.recordIds},execution:{repositoryMutation:false,repairQueue:'available',mode:'analysis'}});
 }
 

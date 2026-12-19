@@ -254,7 +254,7 @@ describe('ATLAS Unified AI gateway', () => {
     expect(result.tools_used).toEqual([]);
   });
 
-  it('keeps a three-provider Council in parallel mode so every routed provider participates', async () => {
+  it('keeps the ranked pair in parallel when a third provider is available as fallback', async () => {
     const { gateway } = makeGateway();
     const result = await gateway.execute({
       context: context('req-council-parallel', ['intelligence.use']),
@@ -262,9 +262,9 @@ describe('ATLAS Unified AI gateway', () => {
     });
 
     expect(result.strategy).toBe('parallel');
-    expect(result.providers).toEqual(['openai', 'gemini', 'codex-sovereign']);
-    expect(result.contributions).toHaveLength(3);
-    expect(result.contributions.map((item: any) => item.provider)).toEqual(['openai', 'gemini', 'codex-sovereign']);
+    expect(result.providers).toEqual(['openai', 'gemini']);
+    expect(result.contributions).toHaveLength(2);
+    expect(result.contributions.map((item: any) => item.provider)).toEqual(['openai', 'gemini']);
     expect(result.contributions.every((item: any) => typeof item.text === 'string')).toBe(true);
   });
 
