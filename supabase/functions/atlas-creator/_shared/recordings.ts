@@ -84,6 +84,23 @@ export async function uploadCreatorRecording(
   return data;
 }
 
+export async function listCreatorRecordings(
+  orgId: string,
+  options: { limit?: number; offset?: number } = {}
+) {
+  let query = adminClient()
+    .from('creator_recordings')
+    .select('id,organization_id,created_by,language,storage_bucket,storage_path,mime_type,file_size_bytes,duration_seconds,source,created_at')
+    .eq('organization_id', orgId)
+    .order('created_at', { ascending: false });
+  const limit = options.limit ?? 50;
+  const offset = options.offset ?? 0;
+  query = query.range(offset, offset + limit - 1);
+  const { data, error } = await query;
+  if (error) throw creatorError('recording_persistence_failed', 500);
+  return data || [];
+}
+
 export async function createCreatorRecordingDownload(ctx: CreatorContext, recordingId: string) {
   const sb = adminClient();
   const { data: row, error } = await sb

@@ -74,6 +74,7 @@ describe('ATLAS global production verification', () => {
       '/settings/accessibility/communication',
       '/finance/accounting/accounts-payable',
       '/finance/accounting/accounts-receivable',
+      '/finance/accounting/reconciliation',
       '/finance/accounting/reports/automotive-sales',
       '/advisory/business-launch-360',
       '/identity?app=%2Ffinance',
@@ -96,7 +97,13 @@ describe('ATLAS global production verification', () => {
       '/advisory/reports',
       '/advisory/providers',
       '/advisory/readiness',
-      '/release/stewardship'
+      '/release/stewardship',
+      '/chronos',
+      '/chronos/explore',
+      '/chronos/research/01.001',
+      '/chronos/evidence',
+      '/chronos/timeline',
+      '/chronos/review'
     ]);
     expect(contract.critical_network_routes).toEqual([
       '/business/network',
