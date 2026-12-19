@@ -72,13 +72,20 @@ describe('ATLAS ASTRA-derived module experience', () => {
   it.each([
     ['/', 'ATLAS Enterprise Suite', 'One governed enterprise ecosystem', 'One operating system for governed enterprise work.'],
     ['/finance', 'ATLAS Finance', 'Finance', 'Finance intelligence, execution and control.'],
-    ['/finance/accounting', 'ATLAS Accounting', 'Accounting', 'Accounting intelligence with governed execution.']
+    ['/finance/accounting', 'ATLAS Finance / Accounting', 'Accounting Ecosystem', 'One set of books. Many governed workflows. No parallel ledgers.']
   ])('applies the module experience at %s while preserving implemented destinations', (path, eyebrow, heading, narrative) => {
     render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
     const main = screen.getByRole('main');
     expect(within(main).getByText(eyebrow)).toBeInTheDocument();
     expect(within(main).getByRole('heading', { name: heading })).toBeInTheDocument();
     expect(within(main).getByText(narrative)).toBeInTheDocument();
+  });
+
+  it('preserves accounting command center and general ledger destinations', () => {
+    render(<MemoryRouter initialEntries={['/finance/accounting']}><App /></MemoryRouter>);
+    const main = screen.getByRole('main');
+    expect(within(main).getByRole('link', { name: 'Open Accounting Command Center' })).toHaveAttribute('href', '/finance/accounting/dashboard');
+    expect(within(main).getByRole('link', { name: 'Open General Ledger' })).toHaveAttribute('href', '/finance/accounting/general-ledger');
   });
 
   it('keeps Finance operational routes reachable from the new experience', () => {
