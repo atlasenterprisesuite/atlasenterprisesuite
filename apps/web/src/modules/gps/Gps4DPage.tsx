@@ -27,6 +27,7 @@ import { Photorealistic3DView } from './Photorealistic3DView';
 import { IndoorNavigationPanel } from './IndoorNavigationPanel';
 import { CoverageControlPanel } from './CoverageControlPanel';
 import { validateIndoorBuilding, type IndoorBuilding } from './immersiveSpatial';
+import { simulationPack, simulationStyle, simulationSummary, type SimulationMode, type SimulationPeriod } from './earthSimulation';
 import './gps4d.css';
 
 type LivePosition = GpsPoint & {
@@ -121,6 +122,7 @@ export function Gps4DPage() {
   const mapNode = useRef<HTMLDivElement | null>(null);
   const driveMapNode = useRef<HTMLDivElement | null>(null);
   const map = useRef<any>(null);
+  const simulationRef = useRef(false);
   const driveMap = useRef<any>(null);
   const maplibre = useRef<any>(null);
   const currentMarker = useRef<any>(null);
@@ -144,7 +146,10 @@ export function Gps4DPage() {
   const [locationSourceKind, setLocationSourceKind] = useState<NavigationLocationSourceKind>('browser-geolocation');
   const [navigationFixSource, setNavigationFixSource] = useState<'gps' | 'route-snap'>('gps');
   const [navigationConfidence, setNavigationConfidence] = useState(0);
-  const [viewMode, setViewMode] = useState<GpsViewMode | 'globe' | 'earth-satellite' | 'bathymetry'>('street');
+  const [viewMode, setViewMode] = useState<GpsViewMode | 'globe' | 'earth-satellite' | 'bathymetry' | 'simulation'>('street');
+  const [simulationPeriod, setSimulationPeriod] = useState<SimulationPeriod>('2025-01');
+  const [simulationMode, setSimulationMode] = useState<SimulationMode>('history');
+  const simulation = useMemo(() => simulationSummary(simulationPeriod), [simulationPeriod]);
   const [observationDate, setObservationDate] = useState('2025-06-01');
   const [draftObservationDate, setDraftObservationDate] = useState('2025-06-01');
   const [earthRetry, setEarthRetry] = useState(0);
@@ -169,6 +174,7 @@ export function Gps4DPage() {
   const [arrivalState, setArrivalState] = useState<'idle' | 'approaching' | 'arrived'>('idle');
   const [persistenceState, setPersistenceState] = useState<'loading' | 'ready' | 'blocked'>('loading');
   const [photorealistic3D, setPhotorealistic3D] = useState(false);
+  const simulated = viewMode === 'simulation' && !photorealistic3D;
   const earthRasterActive = !photorealistic3D && (viewMode === 'earth-satellite' || viewMode === 'bathymetry');
   const googleMapTilesKey = String((import.meta as any).env?.VITE_ATLAS_GOOGLE_MAP_TILES_KEY || '');
   const photorealisticConfigured = googleMapTilesKey.trim().length > 0;
@@ -232,6 +238,7 @@ export function Gps4DPage() {
         }
       });
       instance.on('click', (event: any) => {
+        if (simulationRef.current) return;
         setSelected({
           lat: event.lngLat.lat,
           lon: event.lngLat.lng,
@@ -296,7 +303,7 @@ export function Gps4DPage() {
     const destination = readTravelDestination(location.state);
     if (shared) {
       setSelected(shared);
-      map.current?.easeTo({ center: [shared.lon, shared.lat], zoom: 14, duration: 0 });
+      if (!simulationRef.current) map.current?.easeTo({ center: [shared.lon, shared.lat], zoom: 14, duration: 0 });
     }
     if (destination) setQuery(destination);
   }, [location.key, location.search, location.state]);
@@ -320,6 +327,7 @@ export function Gps4DPage() {
   }, [selected, engineState]);
 
   useEffect(() => {
+    simulationRef.current = simulated;
     if (!map.current || photorealistic3D || engineState !== 'ready') return;
     const instance = map.current;
     let cancelled = false;
@@ -346,6 +354,14 @@ export function Gps4DPage() {
     const applyProjection = () => {
       if (cancelled) return;
       try {
+        if (simulated) {
+          instance.setProjection?.({ type: 'mercator' });
+          instance.setTerrain?.(null);
+          instance.resize?.();
+          instance.jumpTo({ center: [0, 0], zoom: 3, pitch: 0, bearing: 0 });
+          setLayerMessage('Capa local simulada · no datos geográficos reales');
+          return;
+        }
         if (viewMode === 'globe' || viewMode === 'terrain3d' || raster) {
           if (typeof instance.setProjection !== 'function') throw new Error('Proyección de globo no disponible');
           instance.setProjection({ type: 'globe' });
@@ -372,7 +388,7 @@ export function Gps4DPage() {
     };
     try {
       setLayerState('loading');
-      setLayerMessage(viewMode === 'globe' ? 'Cargando globo Earth…' : viewMode === 'street' ? 'Cargando Street map…' : viewMode === 'satellite' ? 'Cargando satélite…' : 'Cargando 3D…');
+      setLayerMessage(simulated ? 'Cargando esquema sintético…' : viewMode === 'globe' ? 'Cargando globo Earth…' : viewMode === 'street' ? 'Cargando Street map…' : viewMode === 'satellite' ? 'Cargando satélite…' : 'Cargando 3D…');
       if (raster) {
         setEarthEvidence('loading');
         instance.on('sourcedata', onTile);
@@ -381,7 +397,7 @@ export function Gps4DPage() {
         timer = setTimeout(() => { if (!cancelled) onRasterError(); }, 20000);
       }
       instance.once('style.load', applyProjection);
-      instance.setStyle(raster ? earthRasterStyle(rasterKind, observationDate) : viewMode === 'street' || viewMode === 'globe' ? STREET_STYLE : satelliteStyle(viewMode === 'terrain3d'), { diff: false });
+      instance.setStyle(simulated ? simulationStyle(simulationPeriod, simulationMode) : raster ? earthRasterStyle(rasterKind, observationDate) : viewMode === 'street' || viewMode === 'globe' ? STREET_STYLE : satelliteStyle(viewMode === 'terrain3d'), { diff: false });
     } catch {
       onRasterError();
       instance.off('style.load', applyProjection);
@@ -398,7 +414,7 @@ export function Gps4DPage() {
         instance.off('error', onRasterError);
       }
     };
-  }, [viewMode, photorealistic3D, engineState, observationDate, earthRetry]);
+  }, [viewMode, photorealistic3D, engineState, observationDate, earthRetry, simulated, simulationPeriod, simulationMode]);
 
   useEffect(() => {
     renderRoute(activeRoute);
@@ -458,7 +474,7 @@ export function Gps4DPage() {
   }
 
   function renderRoute(route: GpsRoute | null) {
-    renderRouteOn(map.current, route, 'atlas-overview-route', true);
+    if (!simulationRef.current) renderRouteOn(map.current, route, 'atlas-overview-route', true);
     renderRouteOn(driveMap.current, route, 'atlas-drive-route', false);
   }
 
@@ -533,11 +549,13 @@ export function Gps4DPage() {
   }
 
   function startGps(center = true) {
+    if (simulationRef.current) return;
     locationStop.current?.();
     const source = createNavigationLocationSource();
     setLocationSourceKind(source.kind);
 
     locationStop.current = source.start((sample) => {
+      if (simulationRef.current) return;
       const next: LivePosition = {
         ...sample,
         label: 'Tu ubicación'
@@ -635,6 +653,7 @@ export function Gps4DPage() {
   }
 
   function chooseDestination(point: GpsPoint) {
+    if (simulationRef.current) return;
     setSelected(point);
     setSearchResults([]);
     map.current?.easeTo({ center: [point.lon, point.lat], zoom: 16, duration: 500 });
@@ -767,6 +786,7 @@ export function Gps4DPage() {
   }, []);
 
   const mapModeDetail = useMemo(() => {
+    if (simulated) return 'ATLAS · esquema local sintético, sin teselas externas';
     if (photorealistic3D) return 'Google Photorealistic 3D Tiles · external-gated';
     if (viewMode === 'earth-satellite') return 'NASA GIBS / NOAA-20 VIIRS · observación ' + observationDate;
     if (viewMode === 'bathymetry') return 'GEBCO / NOAA NCEI · relieve sombreado, no profundidad medida';
@@ -774,10 +794,10 @@ export function Gps4DPage() {
     if (viewMode === 'street') return 'OpenFreeMap + OpenStreetMap';
     if (viewMode === 'satellite') return 'USGS The National Map imagery · U.S. coverage';
     return 'USGS imagery + Mapterhorn elevation · 3D globe';
-  }, [viewMode, photorealistic3D, observationDate]);
+  }, [viewMode, photorealistic3D, observationDate, simulated]);
 
   return (
-    <section className="gps4d-page">
+    <section className={`gps4d-page ${simulated ? 'gps4d-simulation' : ''}`}>
       <header className={`gps4d-header ${navigationActive ? 'gps4d-nav-hidden' : ''}`}>
         <div>
           <p className="eyebrow">ATLAS GPS 4D</p>
@@ -822,6 +842,17 @@ export function Gps4DPage() {
         </button>
         <button type="button" disabled={engineState !== 'ready'} aria-pressed={earthRasterActive && viewMode === 'earth-satellite'} onClick={() => { setEarthEvidence('loading'); setPhotorealistic3D(false); setViewMode('earth-satellite'); setEarthRetry(value => value + 1); }}>Satélite global</button>
         <button type="button" disabled={engineState !== 'ready'} aria-pressed={earthRasterActive && viewMode === 'bathymetry'} onClick={() => { setEarthEvidence('loading'); setPhotorealistic3D(false); setViewMode('bathymetry'); setEarthRetry(value => value + 1); }}>Océanos GEBCO</button>
+        <button type="button" disabled={engineState !== 'ready' || navigationActive} aria-pressed={simulated} onClick={() => {
+          simulationRef.current = true;
+          locationStop.current?.();
+          locationStop.current = null;
+          currentMarker.current?.remove();
+          currentMarker.current = null;
+          setCurrent(null);
+          setGpsState('pending');
+          setPhotorealistic3D(false);
+          setViewMode('simulation');
+        }}>GeoLab local</button>
         <span>{mapModeDetail}</span>
         {!photorealistic3D && viewMode === 'globe' && (
           <>
@@ -850,7 +881,23 @@ export function Gps4DPage() {
           {earthEvidence === 'error' && <button type="button" onClick={() => { setEarthEvidence('loading'); setEarthRetry(value => value + 1); }}>Reintentar capa</button>}
         </div>
       )}
-      <div className={`gps4d-toolbar ${navigationActive ? 'gps4d-nav-hidden' : ''}`}>
+      {simulated && <section className="notice gps4d-geolab" aria-label="GeoLab de datos simulados">
+        <h2>GeoLab · simulación histórica</h2>
+        <p>Corredores ficticios A–B–C, sin vuelos, aeronaves ni personas identificables. El mapa no usa teselas externas; requiere que el motor MapLibre ya esté cargado. No sirve para navegar. Entrar detiene el GPS de esta página.</p>
+        <label>Mes simulado <select value={simulationPeriod} onChange={event => setSimulationPeriod(event.target.value as SimulationPeriod)}><option value="2025-01">Enero 2025</option><option value="2025-02">Febrero 2025</option></select></label>{' '}
+        <label>Visualización <select value={simulationMode} onChange={event => setSimulationMode(event.target.value as SimulationMode)}><option value="history">Historial agregado</option><option value="environment">Intensidad ambiental simulada</option><option value="geoart">GeoArt</option></select></label>
+        <p role="status">{simulation.total} eventos sintéticos. Intensidad = recuento por corredor, no ruido medido ni estimación en dB.</p>
+        <table><caption>Agregados sintéticos por corredor</caption><thead><tr><th scope="col">Corredor</th><th scope="col">Eventos</th></tr></thead><tbody>{simulation.rows.map(row => <tr key={row.zone}><th scope="row">{row.zone}</th><td>{row.count}</td></tr>)}</tbody></table>
+        <button type="button" onClick={() => {
+          const url = URL.createObjectURL(new Blob([JSON.stringify(simulationPack(simulationPeriod))], { type: 'application/geo+json' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `atlas-synthetic-${simulationPeriod}.geojson`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}>Descargar GeoJSON simulado</button>
+      </section>}
+      <div className={`gps4d-toolbar ${navigationActive || simulated ? 'gps4d-nav-hidden' : ''}`}>
         <div className="gps4d-search">
           <input
             value={query}
@@ -958,7 +1005,7 @@ export function Gps4DPage() {
           )}
         </div>
 
-        <aside className={`gps4d-panel ${navigationActive ? 'gps4d-panel-navigation-hidden' : ''}`}>
+        <aside className={`gps4d-panel ${navigationActive || simulated ? 'gps4d-panel-navigation-hidden' : ''}`}>
           <div className="gps4d-panel-heading">
             <h2>ATLAS Navigate</h2>
             <label className="gps4d-toggle">
