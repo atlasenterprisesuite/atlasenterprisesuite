@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { recoverDialogueDelivery, type DialogueReadOutcome } from '../../assistant/dialogueRecovery';
 import { useAssistantVoice } from '../../assistant/useAssistantVoice';
 import { detectPcmWavRecordingCapability, recordAssistantPcmWavChunk } from '../../assistant/voice';
 import {
@@ -418,17 +419,14 @@ export function UnifiedAIChatPage() {
     const run={trace,controller,cancelled:false,close:()=>{}};
     dialogueRef.current=run;
     setBusy(true);setError('');setDialogueState('connecting');
-    const seen=new Set<string>();let reading=false,readAgain=false;
+    const seen=new Set<string>();let reading:Promise<DialogueReadOutcome>|null=null;let finalized=false;
     let speech=Promise.resolve();
     const key='dialogue-user-'+trace;
     setMessages(current=>[...current,{key,role:'user',text:value}]);
-    async function refresh() {
-      if(run.cancelled||dialogueRef.current!==run)return;
-      if(reading){readAgain=true;return;}
-      reading=true;
+    async function loadLedger():Promise<DialogueReadOutcome> {
       try{
         const state=await readAssistantDialogue(trace);
-        if(run.cancelled||dialogueRef.current!==run||!pageActiveRef.current)return;
+        if(run.cancelled||dialogueRef.current!==run||!pageActiveRef.current)return 'cancelled';
         setConversationId(state.conversation_id);conversationIdRef.current=state.conversation_id;
         const incoming:DisplayMessage[]=[];
         for(const message of state.messages||[]){
@@ -444,8 +442,23 @@ export function UnifiedAIChatPage() {
         }
         if(incoming.length)setMessages(current=>[...current.filter(m=>m.key!==key),...incoming]);
         if(state.status==='failed')setError(state.error_code||'dialogue_interrupted');
-      }catch{/* a new request may not have committed yet; final fetch reports failure */}
-      finally{reading=false;if(readAgain&&!run.cancelled){readAgain=false;void refresh();}}
+        return 'found';
+      }catch(cause){
+        return cause instanceof Error&&cause.message==='request_not_found'?'missing':'unknown';
+      }
+    }
+    function refresh(force=false):Promise<DialogueReadOutcome> {
+      if(run.cancelled||dialogueRef.current!==run||!pageActiveRef.current)return Promise.resolve('cancelled');
+      if(finalized&&!force)return Promise.resolve('cancelled');
+      if(reading)return reading;
+      const pending=loadLedger();reading=pending;
+      void pending.finally(()=>{if(reading===pending)reading=null;});
+      return pending;
+    }
+    async function finalRead():Promise<DialogueReadOutcome> {
+      finalized=true;run.close();
+      if(reading)await reading;
+      return refresh(true);
     }
     let unsubscribe=()=>{};
     let poll:ReturnType<typeof setInterval>|undefined;
@@ -457,12 +470,17 @@ export function UnifiedAIChatPage() {
       if(run.cancelled)return;
       if(result.conversation_id){setConversationId(result.conversation_id);conversationIdRef.current=result.conversation_id;}
       // A final authenticated read catches any missed socket event. Wait until a concurrent refresh finishes.
-      while(reading&&!run.cancelled)await new Promise(resolve=>setTimeout(resolve,30));
-      await refresh();
+      await finalRead();
       if(seen.size<dialogueTurns+1)throw new Error('dialogue_persistence_unconfirmed');
       await Promise.race([speech,new Promise<void>(resolve=>controller.signal.addEventListener("abort",()=>resolve(),{once:true}))]);
     }catch(cause){
-      if(!run.cancelled&&pageActiveRef.current){setError(cause instanceof Error?cause.message:'assistant_request_failed');if(!seen.size){setMessages(current=>current.filter(m=>m.key!==key));setPrompt(current=>current||value);}}
+      if(!run.cancelled&&pageActiveRef.current){
+        const failure=cause instanceof Error?cause.message:'assistant_request_failed';
+        const delivery=await recoverDialogueDelivery({read:finalRead,delivered:()=>seen.size>0,failure,cancelled:()=>run.cancelled||!pageActiveRef.current||dialogueRef.current!==run});
+        if(delivery==='cancelled')return;
+        setError(delivery==='unconfirmed'?'dialogue_delivery_unconfirmed':failure);
+        if(delivery==='not_sent'){setMessages(current=>current.filter(m=>m.key!==key));setPrompt(current=>current||value);}
+      }
     }finally{
       run.close();if(dialogueRef.current===run){dialogueRef.current=null;if(pageActiveRef.current){setBusy(false);setDialogueState('idle');void refreshHistory();}}
     }

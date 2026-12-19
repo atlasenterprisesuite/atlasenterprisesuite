@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify Council authentication and fail-closed boundaries
-        run: node --test tests/node/atlas-ai-council-security-gates.test.mjs tests/node/atlas-council-dialogue.test.mjs tests/node/atlas-council-dialogue-gateway.test.mjs
+        run: node --test tests/node/atlas-ai-council-security-gates.test.mjs tests/node/atlas-council-dialogue.test.mjs tests/node/atlas-council-dialogue-gateway.test.mjs tests/node/atlas-dialogue-recovery.test.mjs
       - name: Enable logical WAL in isolated PostgreSQL service
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
