@@ -23,6 +23,8 @@ begin
   -- Revalidate after the potentially blocking business-row lock. Hold the
   -- membership lock until commit so membership suspension/deletion cannot
   -- race the subsequent mutation. Role-policy revocation needs its own tests.
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -82,6 +84,8 @@ begin
   -- Revalidate after potentially blocking relation lock; hold active membership
   -- until commit. Independent role-policy revocation is still not certified.
   lock table public.people_workers in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -107,6 +111,8 @@ begin
   perform 1 from public.people_workers
     where id=p_worker_id and org_id=p_org_id for update;
   if not found then raise exception 'worker_not_found'; end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -135,6 +141,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
   lock table public.people_requisitions in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -153,6 +161,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
   lock table public.people_candidates in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -172,6 +182,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
   lock table public.people_applications in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -194,6 +206,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'payroll.write') then raise exception 'payroll_write_required'; end if;
   lock table public.people_compensation in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -218,6 +232,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'payroll.write') then raise exception 'payroll_write_required'; end if;
   lock table public.people_deductions in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -241,6 +257,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'payroll.write') then raise exception 'payroll_write_required'; end if;
   lock table public.payroll_schedules in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -263,6 +281,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'payroll.write') then raise exception 'payroll_write_required'; end if;
   lock table public.payroll_runs in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -297,6 +317,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'payroll.write') then raise exception 'payroll_write_required'; end if;
   lock table public.payroll_federal_w4_elections in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -336,6 +358,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'care.write') then raise exception 'care_write_required'; end if;
   lock table public.care_people in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -358,6 +382,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'care.write') then raise exception 'care_write_required'; end if;
   lock table public.care_caregivers in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -383,6 +409,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'care.write') then raise exception 'care_write_required'; end if;
   lock table public.care_plans in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -417,6 +445,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   if not public.has_identity_permission(p_org_id,'care.write') then raise exception 'care_write_required'; end if;
   lock table public.care_time_entries in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -471,6 +501,8 @@ begin
     raise exception 'people_time_write_required';
   end if;
   lock table public.people_time_entries in row exclusive mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -495,6 +527,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   select status,worker_id into v_status,v_worker from public.people_time_entries where id=p_entry_id and org_id=p_org_id for update;
   if not found then raise exception 'time_entry_not_found'; end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -529,6 +563,8 @@ begin
   if not public.has_identity_permission(p_org_id,'hr.write') then raise exception 'hr_write_required'; end if;
   select stage into v_current from public.people_applications where id=p_application_id and org_id=p_org_id for update;
   if not found then raise exception 'application_not_found'; end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -558,6 +594,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   select status into v_status from public.payroll_runs where id=p_run_id and org_id=p_org_id for update;
   if not found then raise exception 'payroll_run_not_found'; end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -652,6 +690,8 @@ begin
   if not found then
     raise exception 'payroll_run_not_found';
   end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -782,6 +822,8 @@ begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   select status into v_status from public.care_time_entries where id=p_entry_id and org_id=p_org_id for update;
   if not found then raise exception 'care_time_entry_not_found'; end if;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;
@@ -821,6 +863,8 @@ returns jsonb language plpgsql security definer set search_path=public,pg_temp a
 begin
   if auth.uid() is null then raise exception 'authentication_required'; end if;
   lock table public.identity_role_permissions in access share mode;
+  -- D020: hold policy authority stable through the transaction, including absent overrides.
+  lock table public.identity_role_permissions, public.organization_role_permissions in share mode;
   perform 1 from public.organization_members
     where org_id=p_org_id and user_id=auth.uid() and status='active'
     for share;

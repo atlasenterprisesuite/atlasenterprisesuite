@@ -234,6 +234,100 @@ def run_remaining_concurrency(query, sql, request, check, snapshot,
     print(f'FULL_RPC_CONCURRENT_{mode}_REVOCATION_COVERAGE=22/22', flush=True)
 
 
+def install_late_barriers(sql, query, check):
+    """Disposable invoker wrappers pause after the real RPC returns, before commit."""
+    for rpc, signature in SIGNATURES.items():
+        wrapper = 'atlas_777_late_' + rpc
+        args, result = json.loads(query(
+            "SELECT json_build_array(pg_get_function_arguments(p.oid),pg_get_function_result(p.oid)) "
+            f"FROM pg_proc p WHERE p.oid='public.{rpc}({signature})'::regprocedure"))
+        check(result in ('uuid', 'jsonb'), 'LATE_WRAPPER_RETURN_TYPE_' + rpc)
+        params = ','.join('$' + str(i+1) for i in range(len(signature.split(','))))
+        sql('-qc', f"""CREATE FUNCTION public.{wrapper}({args}) RETURNS {result}
+            LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $barrier$
+            DECLARE answer {result};
+            BEGIN
+              answer := public.{rpc}({params});
+              PERFORM pg_advisory_xact_lock(777020);
+              RETURN answer;
+            END $barrier$;
+            REVOKE ALL ON FUNCTION public.{wrapper}({signature}) FROM PUBLIC, anon;
+            GRANT EXECUTE ON FUNCTION public.{wrapper}({signature}) TO authenticated;""")
+    sql('-qc', "NOTIFY pgrst, 'reload schema';")
+
+
+def late_positive(rpc, args, query, request, check, token, user, org_a, pg, work):
+    """Prove actual authority mutation waits while the authorized RPC is uncommitted."""
+    app = 'atlas_777_late_' + uuid.uuid4().hex[:12]
+    wrapper = 'atlas_777_late_' + rpc
+    holder = subprocess.Popen(['psql','-X','-Atq','--no-password','-v','ON_ERROR_STOP=1'],
+        env=dict(pg,PGAPPNAME=app),cwd=work,text=True,stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    def wait_for(statement):
+        deadline = time.monotonic()+5
+        while time.monotonic()<deadline:
+            value = query(statement)
+            if value:
+                return value
+            if holder.poll() is not None:
+                return None
+            time.sleep(.1)
+        return None
+    def invoke():
+        for _ in range(10):
+            result = request('/rest/v1/rpc/'+wrapper,token,args)
+            if result[0] != 404:
+                return result
+            time.sleep(.2)
+        return result
+    predicate, values = policy_override_sql(rpc,org_a,user,'owner')
+    check(query(f"SELECT count(*) FROM public.organization_role_permissions WHERE {predicate}")=='0',
+          'LATE_ORIGINAL_POLICY_' + rpc)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            holder.stdin.write("BEGIN; SELECT pg_advisory_xact_lock(777020);\n")
+            holder.stdin.flush()
+            pid = wait_for(f"SELECT pid FROM pg_stat_activity WHERE application_name='{app}' AND state='idle in transaction'")
+            check(pid is not None and pid.isdigit(),'LATE_HOLDER_' + rpc)
+            future = executor.submit(invoke)
+            waiter = wait_for(f"SELECT pid FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid)) AND strpos(query,'{wrapper}')>0 AND wait_event_type='Lock'")
+            check(waiter is not None and waiter.isdigit() and not future.done(), 'LATE_RPC_AT_POST_RETURN_BARRIER_' + rpc)
+            # Both default and override relations must be held through commit.
+            check(query(f"""SELECT count(DISTINCT relation) FROM pg_locks
+                WHERE pid={int(waiter)} AND granted AND mode='ShareLock'
+                AND relation IN ('public.identity_role_permissions'::regclass,'public.organization_role_permissions'::regclass)""")=='2',
+                'LATE_AUTHORITY_LOCKS_' + rpc)
+            updates = [
+                "INSERT INTO public.organization_role_permissions(org_id,role,permission_code,allowed,updated_by) VALUES " + values,
+                "DELETE FROM public.identity_role_permissions WHERE role='owner' AND permission_code IN (" +
+                ','.join(f"'{k}'" for k in POLICY_PERMISSIONS[rpc]) + ")",
+                f"UPDATE public.organization_members SET status='suspended' WHERE org_id='{org_a}' AND user_id='{user}'",
+            ]
+            for statement in updates:
+                attempted = subprocess.run(['psql','-X','-Atq','--no-password','-v','ON_ERROR_STOP=1',
+                    '-v','VERBOSITY=verbose','-c',"BEGIN; SET LOCAL lock_timeout='350ms'; "+statement+"; ROLLBACK;"],
+                    env=pg,cwd=work,text=True,capture_output=True,timeout=4)
+                check(attempted.returncode in (1,3) and '55P03' in attempted.stderr,
+                      'LATE_REVOCATION_DID_NOT_WAIT_' + rpc)
+                check(not future.done(),'LATE_RPC_RELEASE_ORDER_' + rpc)
+        finally:
+            if holder.poll() is None:
+                try:
+                    holder.stdin.write("ROLLBACK;\n\\q\n")
+                    holder.stdin.flush()
+                    holder.wait(timeout=3)
+                except (OSError,subprocess.TimeoutExpired):
+                    holder.kill()
+                    holder.wait()
+            holder.stdin.close()
+        status, obj = future.result(timeout=16)
+    check(status==200,'LATE_RPC_COMMIT_' + rpc)
+    check(query(f"SELECT count(*) FROM public.organization_role_permissions WHERE {predicate}")=='0',
+          'LATE_OVERRIDE_STATE_' + rpc)
+    print('FULL_RPC_LATE_AUTHORITY_SERIALIZATION_OK ' + rpc,flush=True)
+    return status,obj
+
+
 def run_full_rpc_suite(sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work):
     """Exercises all exact signatures with genuine Auth tokens and disposable data.
     Committed membership revocation is checked separately from concurrent revocation.
@@ -303,6 +397,7 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
         check(snapshot()==before, 'WORKER_SCOPE_MUTATION_' + rpc)
         print('FULL_RPC_WORKER_SCOPE_DENIED_OK ' + rpc, flush=True)
 
+    install_late_barriers(sql, query, check)
     tested = {}
     revocations = []
     def denied(name, actor, args, expected, label):
@@ -320,7 +415,7 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
         payload = dict(args, p_org_id=org_a)
         for actor, label in ((other_token, 'CROSS_TENANT'), (viewer_token, 'SAME_TENANT_VIEWER'), (None, 'ANON')):
             denied(name, actor, payload, expected, label)
-        status, result = request('/rest/v1/rpc/' + name, token, payload)
+        status, result = late_positive(name,payload,query,request,check,token,user,org_a,pg,work)
         check(status == 200, 'POSITIVE_' + name)
         if table:
             check(isinstance(result, str), 'RETURN_TYPE_' + name)
@@ -380,6 +475,10 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
 
     check(set(tested) == set(SIGNATURES), 'POSITIVE_COVERAGE')
     print('FULL_RPC_POSITIVE_COVERAGE=22', flush=True)
+    print('FULL_RPC_LATE_AUTHORITY_SERIALIZATION_COVERAGE=22/22', flush=True)
+    for rpc, signature in SIGNATURES.items():
+        sql('-qc', f'DROP FUNCTION public.atlas_777_late_{rpc}({signature});')
+    sql('-qc', "NOTIFY pgrst, 'reload schema';")
     sql('-qc', f"UPDATE public.organization_members SET status='suspended' WHERE org_id='{org_a}' AND user_id='{user}';")
     for name, args, expected in revocations:
         denied(name, token, args, expected, 'COMMITTED_REVOCATION')

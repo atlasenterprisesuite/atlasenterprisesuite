@@ -76,6 +76,17 @@ class ConcurrencyContract(unittest.TestCase):
                 self.assertNotIn("security invoker", body)
                 self.assertIn("security definer", body)
 
+    def test_authority_tables_are_serialized_before_final_check(self):
+        repair = Path(os.environ.get("ATLAS_REPAIR_PATH", Path(__file__).with_name("atlas-777-domain-scope-repair-candidate.sql"))).read_text()
+        functions = dict(re.findall(r"create or replace function public\.(\w+)\s*(\([\s\S]*?\$\$;)", repair, re.I))
+        self.assertEqual(set(functions), set(suite.SIGNATURES))
+        for name, body in functions.items():
+            with self.subTest(rpc=name):
+                authority = body.index("lock table public.identity_role_permissions, public.organization_role_permissions in share mode;")
+                member = body.index("perform 1 from public.organization_members")
+                self.assertLess(authority, member)
+                self.assertLess(member, body.index("public.has_identity_permission(p_org_id,", member))
+
     def test_policy_inventory_matches_all_rpc_permission_checks(self):
         repair = Path(os.environ.get("ATLAS_REPAIR_PATH", Path(__file__).with_name("atlas-777-domain-scope-repair-candidate.sql"))).read_text()
         functions = dict(re.findall(r"create or replace function public\.(\w+)\s*(\([\s\S]*?\$\$;)", repair, re.I))

@@ -100,10 +100,10 @@ jobs:
       - name: Acquire official Supabase Auth and replay verified Foundation sources
         run: python3 tests/security/atlas-777-native-bootstrap.py
 
-      # The lab is not production. Independent policy linearization, live evidence
-      # provenance and production authorization remain gates; never force a green.
+      # The lab is not production. Independently provisioned evidence signer,
+      # production ACL migration approval and production verification remain gates; never force a green.
       - name: Explicitly reject premature RPC certification
         run: |
           echo 'LAB_ONLY: see exact SHA native RPC matrix and integration diagnostics above'
-          echo 'ATLAS 777 P0 NO-GO: required RPC certification evidence missing'
+          echo 'ATLAS 777 P0 NO-GO: production ACL and live attestation/repair authorization not certified'
           exit 1
