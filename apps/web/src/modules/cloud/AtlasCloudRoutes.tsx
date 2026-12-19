@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ATLAS_MODULES } from '../registry';
 import { AtlasCloudApiExplorer, AtlasCloudObservability, AtlasCloudResourceManager } from './AtlasCloudNextLevel';
+import { AtlasKickoffAutomation } from './AtlasKickoffAutomation';
+import { AtlasCloudApiKeys } from './AtlasCloudApiKeys';
 import { AtlasCloudProductionVerification } from './AtlasCloudProductionVerification';
 import { AtlasRuntimeIntegrityPage } from './AtlasRuntimeIntegrityPage';
 import { AtlasCloudDomains } from './AtlasCloudDomains';
@@ -236,6 +238,10 @@ function ConsoleHome() {
           <span>Developer</span><strong>API Explorer</strong>
           <p>Inspect the live OpenAPI contract and run approved read-only cloud operations.</p>
         </Link>
+        <Link to="/cloud/api-keys">
+          <span>Developer</span><strong>API Keys</strong>
+          <p>Create and revoke read-only organization API keys for MCP access.</p>
+        </Link>
         <Link to="/cloud/observability">
           <span>Operations</span><strong>Observability</strong>
           <p>View native incidents, traces, metrics and runtime verification evidence.</p>
@@ -247,6 +253,10 @@ function ConsoleHome() {
         <Link to="/cloud/resources">
           <span>Resources</span><strong>Resource Manager</strong>
           <p>Manage organization projects and inspect the canonical ATLAS service registry.</p>
+        </Link>
+        <Link to="/cloud/kickoff">
+          <span>Automation</span><strong>Project Kick-off</strong>
+          <p>Duplicate the default template set into each new project folder automatically.</p>
         </Link>
         <Link to="/cloud/domains">
           <span>Network</span><strong>Domains & DNS</strong>
@@ -327,9 +337,11 @@ export function AtlasCloudRoutes() {
   if (pathname === '/cloud/docs/architecture') return <DocumentationArticle kind="architecture" />;
   if (pathname === '/cloud/docs/operations') return <DocumentationArticle kind="operations" />;
   if (pathname === '/cloud/api-explorer') return <AtlasCloudApiExplorer />;
+  if (pathname === '/cloud/api-keys') return <AtlasCloudApiKeys />;
   if (pathname === '/cloud/observability') return <AtlasCloudObservability />;
   if (pathname === '/cloud/runtime-integrity') return <AtlasRuntimeIntegrityPage />;
   if (pathname === '/cloud/resources') return <AtlasCloudResourceManager />;
+  if (pathname === '/cloud/kickoff') return <AtlasKickoffAutomation />;
   if (pathname === '/cloud/domains') return <AtlasCloudDomains />;
   if (pathname === '/cloud/service-graph') return <AtlasCloudServiceGraph />;
   if (pathname === '/cloud/releases') return <AtlasCloudReleaseCenter />;
