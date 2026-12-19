@@ -76,6 +76,44 @@ CONCURRENT_LOCKS = {
 }
 
 
+# Independent inventory: deny every alternative permission for the same RPC.
+POLICY_PERMISSIONS = {
+    'payroll_upsert_line': ('payroll.write',),
+    'people_create_worker': ('hr.write',),
+    'people_update_worker': ('hr.write',),
+    'people_create_requisition': ('hr.write',),
+    'people_create_candidate': ('hr.write',),
+    'people_create_application': ('hr.write',),
+    'people_set_compensation': ('payroll.write',),
+    'people_set_deduction': ('payroll.write',),
+    'payroll_create_schedule': ('payroll.write',),
+    'payroll_create_run': ('payroll.write',),
+    'payroll_record_federal_w4_election': ('payroll.write',),
+    'care_create_participant': ('care.write',),
+    'care_create_caregiver': ('care.write',),
+    'care_create_plan': ('care.write',),
+    'care_create_time_entry': ('care.write',),
+    'people_create_time_entry': ('hr.write', 'payroll.self'),
+    'people_transition_time_entry': ('hr.write', 'payroll.self'),
+    'people_transition_application': ('hr.write',),
+    'payroll_transition_run': ('payroll.approve', 'payroll.write'),
+    'payroll_determine_us_federal_2026': ('payroll.write',),
+    'care_transition_time_entry': ('care.approve', 'care.write'),
+    'care_get_capability_readiness': ('care.approve', 'care.read', 'care.write'),
+}
+
+
+def policy_override_sql(rpc, org, actor, role):
+    org, actor = str(uuid.UUID(org)), str(uuid.UUID(actor))
+    if role != 'owner':
+        raise ValueError('unexpected disposable fixture role')
+    keys = POLICY_PERMISSIONS[rpc]
+    predicate = (f"org_id='{org}' AND role='{role}' AND permission_code IN ("
+                 + ','.join(f"'{key}'" for key in keys) + ")")
+    values = ','.join(f"('{org}','{role}','{key}',false,'{actor}')" for key in keys)
+    return predicate, values
+
+
 def concurrent_lock_sql(name, args):
     table, row_key = CONCURRENT_LOCKS[name]
     if row_key:
@@ -98,7 +136,9 @@ def concurrent_denial_proven(status, obj, expected, before, after):
 
 
 def run_remaining_concurrency(query, sql, request, check, snapshot,
-                              revocations, token, user, org_a, pg, work):
+                              revocations, token, user, org_a, pg, work, policy=False):
+    mode = "POLICY" if policy else "MEMBERSHIP"
+    check(set(POLICY_PERMISSIONS) == set(SIGNATURES), "POLICY_INVENTORY")
     check(set(CONCURRENT_LOCKS) == set(SIGNATURES), 'CONCURRENT_LOCK_INVENTORY')
     check(len(revocations) == len(SIGNATURES)
           and {item[0] for item in revocations} == set(SIGNATURES),
@@ -108,13 +148,18 @@ def run_remaining_concurrency(query, sql, request, check, snapshot,
     membership = f"org_id='{org_a}' AND user_id='{user}'"
     # Original payroll row-lock test is already executed above. Do not rerun
     # it here or silently replace its stricter assertion.
-    passed = {'payroll_upsert_line'}
+    passed = set() if policy else {'payroll_upsert_line'}
     for rpc, args, expected in revocations:
         if rpc in passed:
             continue
         sql('-qc', f"UPDATE public.organization_members SET status='active' WHERE {membership};")
         check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'active',
               'CONCURRENT_RESTORE_' + rpc)
+        if policy:
+            role = query(f"SELECT role FROM public.organization_members WHERE {membership}")
+            predicate, values = policy_override_sql(rpc, org_a, user, role)
+            check(query(f"SELECT count(*) FROM public.organization_role_permissions WHERE {predicate}") == '0',
+                  'POLICY_FIXTURE_ALREADY_OVERRIDDEN_' + rpc)
         before = snapshot()
         app = 'atlas_777_concurrent_' + uuid.uuid4().hex[:12]
         holder = subprocess.Popen(
@@ -146,12 +191,20 @@ def run_remaining_concurrency(query, sql, request, check, snapshot,
                       'CONCURRENT_WAITER_' + rpc)
                 # Separate short-lived session: if authority serialization
                 # prevents revocation from committing, do not count a PASS.
-                sql('-qc', f"SET lock_timeout='2s'; UPDATE public.organization_members SET status='suspended' WHERE {membership};")
-                check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'suspended',
-                      'CONCURRENT_REVOCATION_COMMIT_' + rpc)
+                if policy:
+                    sql('-qc', "SET lock_timeout='2s'; INSERT INTO public.organization_role_permissions "
+                        "(org_id,role,permission_code,allowed,updated_by) VALUES " + values)
+                    check(query(f"SELECT count(*) FROM public.organization_role_permissions WHERE {predicate} AND NOT allowed")
+                          == str(len(POLICY_PERMISSIONS[rpc])), 'POLICY_REVOCATION_COMMIT_' + rpc)
+                    check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'active',
+                          'POLICY_MEMBERSHIP_MUST_REMAIN_ACTIVE_' + rpc)
+                else:
+                    sql('-qc', f"SET lock_timeout='2s'; UPDATE public.organization_members SET status='suspended' WHERE {membership};")
+                    check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'suspended',
+                          'CONCURRENT_REVOCATION_COMMIT_' + rpc)
                 check(query(blocker) == waiter and not future.done(),
                       'CONCURRENT_RELEASE_ORDER_' + rpc)
-                print('FULL_RPC_CONCURRENT_REVOCATION_COMMITTED_BEFORE_RELEASE ' + rpc, flush=True)
+                print(f'FULL_RPC_CONCURRENT_{mode}_REVOCATION_COMMITTED_BEFORE_RELEASE ' + rpc, flush=True)
             finally:
                 # Always release the blocker, including failed observations.
                 if holder.poll() is None:
@@ -169,10 +222,16 @@ def run_remaining_concurrency(query, sql, request, check, snapshot,
         print(f'FULL_RPC_CONCURRENT_RESULT {rpc} http={status} expected_denial={expected_denial} state_unchanged={before == after}', flush=True)
         check(concurrent_denial_proven(status, obj, expected, before, after),
               'CONCURRENT_MUTATION_OR_UNCLASSIFIED_DENIAL_' + rpc)
+        if policy:
+            check(query(f"SELECT status FROM public.organization_members WHERE {membership}") == 'active',
+                  'POLICY_MEMBERSHIP_CHANGED_' + rpc)
+            sql('-qc', f"DELETE FROM public.organization_role_permissions WHERE {predicate};")
+            check(query(f"SELECT count(*) FROM public.organization_role_permissions WHERE {predicate}") == '0',
+                  'POLICY_FIXTURE_RESTORE_' + rpc)
         passed.add(rpc)
-        print('FULL_RPC_CONCURRENT_REVOCATION_OK ' + rpc, flush=True)
+        print(f'FULL_RPC_CONCURRENT_{mode}_REVOCATION_OK ' + rpc, flush=True)
     check(passed == set(SIGNATURES), 'CONCURRENT_COVERAGE')
-    print('FULL_RPC_CONCURRENT_MEMBERSHIP_REVOCATION_COVERAGE=22/22', flush=True)
+    print(f'FULL_RPC_CONCURRENT_{mode}_REVOCATION_COVERAGE=22/22', flush=True)
 
 
 def run_full_rpc_suite(sql, request, require, token, other_token, user, other_user, org_a, org_b, pg, work):
@@ -410,4 +469,6 @@ def run_full_rpc_suite(sql, request, require, token, other_token, user, other_us
     print('FULL_RPC_22_COMMITTED_REVOCATION_AND_CATALOG_OK; FULL_CONCURRENCY_AND_INTEGRATION_REMAIN_OPEN', flush=True)
     run_remaining_concurrency(query, sql, request, check, snapshot,
                               revocations, token, user, org_a, pg, work)
-    print('FULL_RPC_MEMBERSHIP_CONCURRENCY_ONLY; POLICY_OVERRIDE_AND_INTEGRATION_REMAIN_OPEN', flush=True)
+    run_remaining_concurrency(query, sql, request, check, snapshot,
+                              revocations, token, user, org_a, pg, work, policy=True)
+    print('FULL_RPC_CONCURRENCY_MATRIX_COMPLETE; INTEGRATION_REMAINS_OPEN', flush=True)

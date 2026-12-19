@@ -25,6 +25,39 @@ const evidence = existing || {
 if (evidence.module !== moduleId || evidence.sha !== (process.env.GITHUB_SHA || null)) {
   throw new Error('P0: Ledger identity mismatch');
 }
+// Optional, explicitly provisioned aggregate input. This never contacts
+// Supabase/OpenAI, spends credits, writes production, or verifies a phase.
+if (process.env.ATLAS_CONNECTED_LOGS_FILE) {
+  const inputFile = process.env.ATLAS_CONNECTED_LOGS_FILE;
+  if (fs.statSync(inputFile).size > 16384) throw new Error('P0: Diagnostic input too large');
+  const raw = JSON.parse(fs.readFileSync(inputFile, 'utf8'));
+  const { register } = await import('node:module');
+  register('../apps/atlas-orchestrator/atlas-ts-loader.mjs', import.meta.url);
+  const { connectedLogsEvidence } = await import('../packages/execution/src/evidence-bridge.ts');
+  const result = connectedLogsEvidence({
+    ...raw,
+    expectedSha: process.env.GITHUB_SHA,
+    expectedProjectRef: process.env.ATLAS_CONNECTED_LOGS_PROJECT_REF,
+    nowMs: Date.now()
+  });
+  const correlation = result.bundle.checks[0];
+  const diagnostics = evidence.connected_logs_diagnostics ?? [];
+  if (!Array.isArray(diagnostics)) throw new Error('P0: Invalid diagnostic ledger');
+  if (!diagnostics.some(item => item.reference === correlation.reference)) {
+    if (diagnostics.length >= 32) throw new Error('P0: Diagnostic ledger capacity reached');
+    diagnostics.push({
+      reference: correlation.reference,
+      sha: evidence.sha,
+      observed_at: correlation.observedAt,
+      summary: correlation.detail,
+      status: correlation.status,
+      action: result.repairAction,
+      provenance: 'asserted-by-input-not-independently-attested',
+      additional_cost_allowed: false
+    });
+  }
+  evidence.connected_logs_diagnostics = diagnostics;
+}
 const phase = Number(process.env.ATLAS_PHASE || 0);
 if (phase) {
   const allowed = {7:'unit',8:'integration',11:'ci'};

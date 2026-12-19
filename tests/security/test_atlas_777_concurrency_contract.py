@@ -76,6 +76,28 @@ class ConcurrencyContract(unittest.TestCase):
                 self.assertNotIn("security invoker", body)
                 self.assertIn("security definer", body)
 
+    def test_policy_inventory_matches_all_rpc_permission_checks(self):
+        repair = Path(os.environ.get("ATLAS_REPAIR_PATH", Path(__file__).with_name("atlas-777-domain-scope-repair-candidate.sql"))).read_text()
+        functions = dict(re.findall(r"create or replace function public\.(\w+)\s*(\([\s\S]*?\$\$;)", repair, re.I))
+        self.assertEqual(set(suite.POLICY_PERMISSIONS), set(suite.SIGNATURES))
+        for name, body in functions.items():
+            with self.subTest(rpc=name):
+                self.assertEqual(set(suite.POLICY_PERMISSIONS[name]),
+                                 set(re.findall(r"has_identity_permission\(p_org_id,\s*'([^']+)'", body, re.I)))
+
+    def test_policy_override_scope_and_validation(self):
+        predicate, values = suite.policy_override_sql("payroll_transition_run", self.org, self.row, "owner")
+        self.assertIn(self.org, predicate)
+        self.assertIn("role='owner'", predicate)
+        self.assertIn("'payroll.approve'", predicate)
+        self.assertIn("'payroll.write'", predicate)
+        self.assertEqual(values.count("false"), 2)
+        self.assertIn(self.row, values)
+        with self.assertRaises(ValueError):
+            suite.policy_override_sql("payroll_transition_run", self.org, self.row, "owner'; DROP")
+        with self.assertRaises(ValueError):
+            suite.policy_override_sql("payroll_transition_run", "bad", self.row, "owner")
+
     def test_complete_inventory(self):
         self.assertEqual(set(suite.CONCURRENT_LOCKS), set(suite.SIGNATURES))
         self.assertEqual(len(suite.CONCURRENT_LOCKS), 22)

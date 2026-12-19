@@ -87,6 +87,11 @@ jobs:
           echo 'NEGATIVE_PEOPLE_GATE_CONFIRMED: original People migration deliberately NOT executed without authentic foundation'
       - name: Verify concurrency candidate contract (static only)
         run: python3 -m unittest discover -s tests/security -p 'test_atlas_777_concurrency_contract.py'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Verify Connected Logs evidence handoff and runner fail-closed behavior
+        run: node --experimental-strip-types --test tests/node/atlas-connected-logs-evidence.test.mjs
       - name: Fetch exact Dashboard candidate for native replay (read only)
         run: |
           set -euo pipefail
@@ -95,11 +100,10 @@ jobs:
       - name: Acquire official Supabase Auth and replay verified Foundation sources
         run: python3 tests/security/atlas-777-native-bootstrap.py
 
-      # Authentic Supabase Auth/ATLAS Identity bootstrap is not yet reconstructed.
-      # Never run the original People migration or privileged-function contract
-      # against missing foundations or replace them with permissive stubs.
+      # The lab is not production. Independent policy linearization, live evidence
+      # provenance and production authorization remain gates; never force a green.
       - name: Explicitly reject premature RPC certification
         run: |
-          echo 'ENGINE_SMOKE_ONLY: real 22 RPC migration/authorization/revocation certification not yet executed'
+          echo 'LAB_ONLY: see exact SHA native RPC matrix and integration diagnostics above'
           echo 'ATLAS 777 P0 NO-GO: required RPC certification evidence missing'
           exit 1
