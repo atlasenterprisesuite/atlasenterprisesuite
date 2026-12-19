@@ -23,7 +23,7 @@ export function createOpenAIResponsesAdapter({apiKey,models,fetchFn=fetch}={}){
   const resolved=Object.freeze({fast:cleanModel(models?.fast),balanced:cleanModel(models?.balanced),deep:cleanModel(models?.deep)});
   const configured=Boolean(apiKey)&&Object.values(resolved).some(Boolean);
   const descriptor=()=>({id:'openai',configured,verified:false,capabilities:['generation','reasoning'],profiles:[...PROFILES],api:'responses',models:{...resolved},prompt_cache:{ttl:PROMPT_CACHE_TTL,tenant_isolated_key:true},feature_support:{reasoning_updates:Object.values(resolved).some(isAstra),background:true,async_tool_calling:false,mid_turn_steering:false,programmatic_tool_calling:false,multi_agent:false,remote_mcp:false}});
-  async function execute({context,route,instructions,input,max_output_tokens=3000}={}){
+  async function execute({context,route,instructions,input,max_output_tokens=3000,signal}={}){
     const model=resolved[route?.profile];
     if(!apiKey||!model)throw fail('provider_not_configured',503,{provider:'openai'});
     const headers={authorization:`Bearer ${apiKey}`,'content-type':'application/json','OpenAI-Safety-Identifier':await safetyId(context)};
@@ -38,7 +38,7 @@ export function createOpenAIResponsesAdapter({apiKey,models,fetchFn=fetch}={}){
       prompt_cache_options:{ttl:PROMPT_CACHE_TTL},
     };
     let response;
-    try{response=await fetchFn('https://api.openai.com/v1/responses',{method:'POST',headers,body:JSON.stringify(body)});}catch{throw fail('provider_unavailable',502,{provider:'openai'});}
+    try{response=await fetchFn('https://api.openai.com/v1/responses',{method:'POST',signal,headers,body:JSON.stringify(body)});}catch{throw fail('provider_unavailable',502,{provider:'openai'});}
     if(!response.ok)throw errorForStatus(response.status);
     const data=await providerJson(response),text=outputText(data);
     if(!text)throw fail('internal_error',500,{provider:'openai'});

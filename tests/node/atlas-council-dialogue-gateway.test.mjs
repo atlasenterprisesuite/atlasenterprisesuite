@@ -7,11 +7,18 @@ const {createIntelligenceGateway,createIntelligenceRouter}=await import('../../s
 hooks.deregister();
 const {createCouncilOrchestrator}=await import('../../supabase/functions/atlas-copilot/council-orchestrator.mjs');
 const context={organization_id:'org',user_id:'user',session_id:'session',request_id:'req',permissions:['intelligence.use'],roles:['member']};
-function setup({enabled=true,zero=true,verified=true,authorizeContext=async()=>context}={}){
+function setup({enabled=true,zero=true,verified=true,persistent=true,authorizeContext=async()=>context}={}){
   const calls=[], writes=[];
   const registry=new Map(['openai','gemini'].map(id=>[id,{execute:async()=>{calls.push(id);return {provider:id,model:'mock',text:'response '+calls.length,tool_calls:[]}}}]));
   const router=createIntelligenceRouter({providers:['openai','gemini'].map(id=>({id,configured:true,verified:id==='openai'||verified,capabilities:['generation'],profiles:['balanced']}))});
   const store={createConversation:async()=>({id:'thread'}),getConversation:async()=>({id:'thread'}),appendMessage:async x=>{writes.push(x)},listMessages:async()=>[{role:'user',content:{text:'hello'}}],startRequest:async()=>({id:'request'}),completeRequest:async x=>writes.push(x),failRequest:async x=>writes.push(x)};
+  if(persistent)Object.assign(store,{
+    beginDialogue:async x=>{writes.push({role:'user',...x});return{request:{id:'request'},conversation:{id:'thread'}};},
+    appendDialogueTurn:async x=>{writes.push({role:'assistant',...x});},
+    assertDialogueActive:async()=>{},
+    finishDialogue:async x=>writes.push({role:'finished',...x}),
+    cancelDialogue:async x=>writes.push({role:'cancelled',...x})
+  });
   const gateway=createIntelligenceGateway({router,registry,council:createCouncilOrchestrator({registry}),store,authorizeContext,costPolicy:{dialogue_enabled:enabled,enforce_zero_cost:true,zero_cost_providers:zero?['openai','gemini']:['gemini']}});
   const execute=(patch={},signal)=>gateway.execute({context,request:{message:'hello',mode:'council',dialogue_turns:4,...patch},signal});
   return {execute,calls,writes};
@@ -20,8 +27,7 @@ test('gateway persists speaker and listener with canonical conversation and trac
   const {execute,calls,writes}=setup();const r=await execute();
   assert.deepEqual(calls,['openai','gemini','openai','gemini']);
   assert.deepEqual(r.providers,['openai','gemini']);assert.equal(r.automatic_api_cost_usd,0);
-  const message=writes.find(w=>w.role==='assistant');assert.equal(message.conversation_id,'thread');assert.equal(message.context.organization_id,'org');
-  assert.equal(message.content.routing.turn_count,4);assert.equal(message.content.contributions[2].listener,'gemini');
+  const turns=writes.filter(w=>w.role==='assistant');assert.equal(turns.length,4);assert.equal(turns[0].context.organization_id,'org');assert.equal(turns[2].turn.listener,'gemini');assert.equal(writes.at(-1).role,'finished');
 });
 for(const [name,options,code] of [
  ['default-off',{enabled:false},'dialogue_disabled'],
@@ -45,4 +51,7 @@ test('legacy parallel skips paid fallback under zero-cost policy',async()=>{
  const gateway=createIntelligenceGateway({router,registry,council:createCouncilOrchestrator({registry}),store,authorizeContext:async()=>context,costPolicy:{enforce_zero_cost:true,zero_cost_providers:['atlas-local','gemini']}});
  await assert.rejects(gateway.execute({context,request:{message:'hello',mode:'council'}}),{code:'provider_unavailable'});
  assert.ok(!calls.includes('openai'));
+});
+test('persistent dialogue fails closed when ledger RPC support is absent',async()=>{
+ const {execute,calls}=setup({persistent:false});await assert.rejects(execute({dialogue_id:'11111111-1111-4111-8111-111111111111'}),{code:'dialogue_storage_unavailable'});assert.equal(calls.length,0);
 });
