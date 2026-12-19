@@ -19,13 +19,17 @@ export function normalizeIntelligenceRequest(input={}){
   const mode=String(input.mode||'auto').trim();
   const message=String(input.message||'').trim();
   if(!message)throw fail('invalid_input',400,{field:'message'});
+  const dialogue_turns=input.dialogue_turns??null;
+  const dialogue_id=input.dialogue_id??null;
+  if(dialogue_id!==null&&(typeof dialogue_id!=='string'||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dialogue_id))))throw fail('invalid_dialogue_id',400);
+  if(dialogue_turns!==null&&(mode!=='council'||![2,4].includes(dialogue_turns)))throw fail('invalid_dialogue_turns',400);
   if(!Object.hasOwn(REASONING_PROFILES,intent))throw fail('invalid_input',400,{field:'intent'});
   if(!INTELLIGENCE_MODES.includes(mode))throw fail('invalid_input',400,{field:'mode'});
   const capabilities_requested=Array.isArray(input.capabilities_requested)&&input.capabilities_requested.length?[...new Set(input.capabilities_requested.map(String))]:['generation'];
   for(const capability of capabilities_requested)if(!INTELLIGENCE_CAPABILITIES.includes(capability))throw fail('capability_unavailable',409,{capability});
   const task=input.task===undefined||input.task===null?null:String(input.task).trim();
   if(task!==null&&!MEGAORCHESTRATOR_TASK_TYPES.includes(task))throw fail('invalid_input',400,{field:'task'});
-  return Object.freeze({module,intent,mode,message,task,capabilities_requested,conversation_id:input.conversation_id?String(input.conversation_id):null,client_metadata:input.client_metadata&&typeof input.client_metadata==='object'?structuredClone(input.client_metadata):{},legacy_context:input.legacy_context?String(input.legacy_context).slice(0,12000):''});
+  return Object.freeze({module,intent,mode,message,task,dialogue_turns,dialogue_id,capabilities_requested,conversation_id:input.conversation_id?String(input.conversation_id):null,client_metadata:input.client_metadata&&typeof input.client_metadata==='object'?structuredClone(input.client_metadata):{},legacy_context:input.legacy_context?String(input.legacy_context).slice(0,12000):''});
 }
 
 export function createIntelligenceRouter({providers=[],allowedProviders=[],preferredProviders=[],taskRouting=null,costPolicy=null}={}){
@@ -109,7 +113,7 @@ export async function reauthorizeIntelligenceContext(principal,authorizeContext)
 export function createIntelligenceGateway({router,provider,registry,council,store,costPolicy,toolGateway,authorizeContext,classifier,clock=Date.now}={}){
   if(!router||!store||(!provider&&!registry))throw new TypeError('gateway_dependencies_required');
   const effectiveCostPolicy=costPolicy||{allowed_providers:[],allow_paid_single:false,allow_council:false,zero_cost_providers:[],enforce_zero_cost:true};
-  return Object.freeze({async execute({context,request}){
+  return Object.freeze({async execute({context,request,signal}){
     let principal=normalizeAgentContext(context);
     const reauthorize=async()=>{
       principal=await reauthorizeIntelligenceContext(principal,authorizeContext);
@@ -127,17 +131,34 @@ export function createIntelligenceGateway({router,provider,registry,council,stor
       effectiveTask=classification.task;
       if(classification.escalate_to_council&&effectiveMode==='auto')effectiveMode='council';
     }
-    const route=router.route({...normalized,mode:effectiveMode,task:effectiveTask});
+    let route;
+    if(normalized.dialogue_turns!==null){
+      if(effectiveCostPolicy.dialogue_enabled!==true||typeof authorizeContext!=='function')throw fail('dialogue_disabled',403);
+      if(signal?.aborted)throw fail('dialogue_interrupted',409);
+      // Explicit provider routing eliminates fallback and refuses unverified adapters.
+      const pair=['openai','gemini'].map(mode=>router.route({...normalized,mode,task:effectiveTask}));
+      route=Object.freeze({...pair[0],mode:'council',providers:['openai','gemini'],fallback_providers:[],reason:'explicit_dialogue'});
+      const zero=evaluateIntelligenceCostPolicy({mode:'council',providers:route.providers,policy:effectiveCostPolicy});
+      if(effectiveCostPolicy.enforce_zero_cost!==true||zero.decision!=='allow'||zero.estimated_automatic_cost_usd!==0)throw fail('dialogue_zero_cost_required',403);
+    }else route=router.route({...normalized,mode:effectiveMode,task:effectiveTask});
     const costDecision=evaluateIntelligenceCostPolicy({mode:route.mode,providers:route.providers,policy:effectiveCostPolicy});
     if(costDecision.decision==='deny')throw fail(costDecision.reason||'cost_policy_denied',403,{cost_decision:costDecision});
     if(costDecision.decision==='approval_required')throw fail('cost_approval_required',409,{cost_decision:costDecision});
-    const trace_id=crypto.randomUUID();
+    const persistentDialogue=normalized.dialogue_turns!==null;
+    if(persistentDialogue&&!['beginDialogue','appendDialogueTurn','finishDialogue','cancelDialogue','assertDialogueActive'].every(k=>typeof store[k]==='function'))throw fail('dialogue_storage_unavailable',503);
+    const trace_id=persistentDialogue&&normalized.dialogue_id?normalized.dialogue_id:crypto.randomUUID();
     const started=clock();
     let conversation,telemetry;
     try{
+      if(persistentDialogue){
+        const opened=await store.beginDialogue({context:principal,trace_id,conversation_id:normalized.conversation_id,module:normalized.module,intent:normalized.intent,capabilities_requested:normalized.capabilities_requested,message:normalized.message,turns:normalized.dialogue_turns});
+        conversation=opened?.conversation;telemetry=opened?.request;
+        if(!conversation?.id||!telemetry?.id)throw fail('dialogue_storage_unavailable',503);
+      }else{
       conversation=normalized.conversation_id?await store.getConversation({context:principal,id:normalized.conversation_id}):await store.createConversation({context:principal,module:normalized.module,title:normalized.message.slice(0,80)});
       await store.appendMessage({context:principal,conversation_id:conversation.id,role:'user',content:{text:normalized.message},trace_id});
       telemetry=await store.startRequest({context:principal,trace_id,conversation_id:conversation.id,module:normalized.module,intent:normalized.intent,capabilities_requested:normalized.capabilities_requested});
+      }
       const messages=await store.listMessages({context:principal,conversation_id:conversation.id,limit:50});
       const history=messages.map(m=>({role:m.role,content:m.content?.text??m.content}));
       if(normalized.legacy_context)history.push({role:'user',content:`Current ATLAS context:\n${normalized.legacy_context}`});
@@ -147,12 +168,15 @@ export function createIntelligenceGateway({router,provider,registry,council,stor
       if(route.mode==='council'){
         if(!council)throw fail('capability_unavailable',503,{mode:'council'});
         await reauthorize();
-        result=await council.execute({providerIds:route.providers,fallbackProviderIds:route.fallback_providers||[],context:principal,route,instructions,input:history,max_output_tokens:3000});
+        const strategy=normalized.dialogue_turns!==null?'dialogue':council.editorialEnabled===true&&route.providers.length===2&&route.providers.includes('openai')&&route.providers.includes('gemini')&&!(route.fallback_providers||[]).length?'editorial':'parallel';
+        if(strategy==='editorial'&&typeof store.appendAuditEvent!=='function')throw fail('audit_unavailable',503,{strategy});
+        const safeFallbacks=(route.fallback_providers||[]).filter(id=>evaluateIntelligenceCostPolicy({mode:'council',providers:[...route.providers,id],policy:effectiveCostPolicy}).decision==='allow');
+        result=await council.execute({providerIds:route.providers,fallbackProviderIds:safeFallbacks,context:principal,route,instructions,input:history,max_output_tokens:3000,strategy,authorizeTurn:async()=>{await reauthorize();if(persistentDialogue)await store.assertDialogueActive({context:principal,trace_id});return principal;},signal,...(strategy==='dialogue'?{dialogue_turns:normalized.dialogue_turns,costPolicy:effectiveCostPolicy,onTurn:turn=>store.appendDialogueTurn({context:principal,trace_id,turn})}:{})});
         // The audit route reports the providers that actually contributed, not the
         // planned set: after a council fallback the contributor list differs.
         executionRoute=Object.freeze({
           ...executionRoute,
-          providers:result.contributions.map(item=>item.provider),
+          providers:[...new Set(result.contributions.map(item=>item.provider))],
           provider:result.contributions[0]?.provider||executionRoute.provider,
           fallback_used:result.fallback_used||executionRoute.fallback_used,
           reason:result.fallback_used?'council_fallback_after_provider_failure':executionRoute.reason,
@@ -241,16 +265,24 @@ export function createIntelligenceGateway({router,provider,registry,council,stor
         }
       }
       await reauthorize();
+      if(normalized.dialogue_turns!==null&&signal?.aborted)throw fail('dialogue_interrupted',409);
       const proposals=toolGateway?toolGateway.evaluate({proposals:result.tool_calls||[],context:principal}):{accepted:[],approval_required:[],denied:[]};
+      if(result.strategy==='editorial'){
+        if(!result.review||typeof store.appendAuditEvent!=='function')throw fail('audit_unavailable',503,{strategy:'editorial'});
+        await store.appendAuditEvent({context:principal,action:'intelligence.council.editorial.reviewed',record_id:telemetry.id,data:{trace_id,conversation_id:conversation.id,request_id:telemetry.id,strategy:'editorial',providers:executionRoute.providers,review:String(result.review)}});
+      }
       const latency=Math.max(0,clock()-started);
       const automaticApiCostUsd=Number.isFinite(executionCostDecision.estimated_automatic_cost_usd)?executionCostDecision.estimated_automatic_cost_usd:null;
-      const routing={mode:executionRoute.mode,task:executionRoute.task||null,classification,providers:executionRoute.providers,profile:executionRoute.profile,fallback_used:executionRoute.fallback_used,reason:executionRoute.reason,cost_decision:executionCostDecision.reason,automatic_api_cost_usd:automaticApiCostUsd,fallback_attempts:fallbackAttempts};
-      await store.appendMessage({context:principal,conversation_id:conversation.id,role:'assistant',content:{text:result.text,routing,synthesis:result.synthesis||null,contributions:result.contributions?.map(item=>({provider:item.provider,model:item.model}))||[]},provenance:result.provenance||[],trace_id});
+      const routing={mode:executionRoute.mode,task:executionRoute.task||null,classification,providers:executionRoute.providers,profile:executionRoute.profile,fallback_used:executionRoute.fallback_used,reason:executionRoute.reason,cost_decision:executionCostDecision.reason,automatic_api_cost_usd:automaticApiCostUsd,fallback_attempts:fallbackAttempts,strategy:result.strategy||null,...(result.strategy==='dialogue'?{turn_count:result.contributions.length}:{})};
+      if(persistentDialogue){await store.finishDialogue({context:principal,trace_id,usage:{...(result.usage||{}),atlas_routing:routing},latency_ms:latency});}else{
+      await store.appendMessage({context:principal,conversation_id:conversation.id,role:'assistant',content:{text:result.text,routing,synthesis:result.synthesis||null,collaboration:result.strategy?{strategy:result.strategy,review_present:Boolean(result.review)}:null,contributions:result.contributions?.map(item=>({provider:item.provider,model:item.model,role:item.role||null,...(result.strategy==='dialogue'?{turn:item.turn,listener:item.listener}:{})}))||[]},provenance:result.provenance||[],trace_id});
       await store.completeRequest({context:principal,id:telemetry.id,provider:result.provider,model:result.model,capabilities_used:result.capabilities_used||route.capabilities,usage:{...(result.usage||{}),atlas_routing:routing},latency_ms:latency});
-      return {request_id:principal.request_id,trace_id,conversation_id:conversation.id,status:'completed',output:result.text,provider:result.provider,providers:executionRoute.providers,model:result.model,mode:executionRoute.mode,task:executionRoute.task||null,classification,profile:executionRoute.profile,fallback_used:executionRoute.fallback_used,synthesis:result.synthesis||null,capabilities_used:result.capabilities_used||executionRoute.capabilities,tools_used:[],tool_proposals:proposals,contributions:result.contributions?.map(item=>({provider:item.provider,model:item.model,text:item.text}))||[],sources:result.provenance||[],usage:result.usage||{},latency,automatic_api_cost_usd:automaticApiCostUsd,execution_state:'completed'};
+      }
+      return {request_id:principal.request_id,trace_id,conversation_id:conversation.id,status:'completed',output:result.text,provider:result.provider,providers:executionRoute.providers,model:result.model,mode:executionRoute.mode,task:executionRoute.task||null,classification,profile:executionRoute.profile,strategy:result.strategy||null,fallback_used:executionRoute.fallback_used,synthesis:result.synthesis||null,capabilities_used:result.capabilities_used||executionRoute.capabilities,tools_used:[],tool_proposals:proposals,contributions:result.contributions?.map(item=>(result.strategy==='editorial'?{provider:item.provider,model:item.model,role:item.role||null}:{provider:item.provider,model:item.model,role:item.role||null,text:item.text,...(result.strategy==='dialogue'?{turn:item.turn,listener:item.listener}:{})}))||[],sources:result.provenance||[],usage:result.usage||{},latency,automatic_api_cost_usd:automaticApiCostUsd,execution_state:'completed'};
     }catch(error){
       const normalizedError=normalizeIntelligenceError(error),latency=Math.max(0,clock()-started);
-      if(telemetry?.id)await store.failRequest({context:principal,id:telemetry.id,error_code:normalizedError.code,latency_ms:latency}).catch(()=>{});
+      if(telemetry?.id&&persistentDialogue)await store.cancelDialogue({context:principal,trace_id,reason:normalizedError.code}).catch(()=>{});
+      else if(telemetry?.id)await store.failRequest({context:principal,id:telemetry.id,error_code:normalizedError.code,latency_ms:latency}).catch(()=>{});
       throw Object.assign(new Error(normalizedError.code),{...normalizedError,trace_id});
     }
   }});

@@ -1,0 +1,17 @@
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create table public.atlas_ai_conversations(id uuid primary key default gen_random_uuid(),org_id uuid not null,created_by uuid not null,module text not null,title text,status text default 'active',created_at timestamptz default now(),updated_at timestamptz default now());
+create table public.atlas_ai_requests(id uuid primary key default gen_random_uuid(),trace_id uuid unique not null,org_id uuid not null,actor_id uuid not null,conversation_id uuid references public.atlas_ai_conversations,module text not null,intent text not null,capabilities_requested text[] default '{}',capabilities_used text[] default '{}',provider text,model text,status text not null,usage jsonb default '{}',latency_ms int,error_code text,created_at timestamptz default now(),completed_at timestamptz);
+create table public.atlas_ai_messages(id uuid primary key default gen_random_uuid(),org_id uuid not null,conversation_id uuid not null references public.atlas_ai_conversations,actor_id uuid,role text not null,content jsonb not null,provenance jsonb default '[]',trace_id uuid,created_at timestamptz default now());
+create table public.audit_logs(org_id uuid,user_id uuid,action text,table_name text,record_id text,new_data jsonb);
+alter table public.atlas_ai_conversations enable row level security;
+alter table public.atlas_ai_requests enable row level security;
+alter table public.atlas_ai_messages enable row level security;
+create policy test_owner on public.atlas_ai_requests for all to authenticated using(actor_id=current_setting('test.actor')::uuid) with check(actor_id=current_setting('test.actor')::uuid);
+create policy test_messages on public.atlas_ai_messages for select to authenticated using(org_id=current_setting('test.org')::uuid);
+create policy test_message_insert on public.atlas_ai_messages for insert to authenticated with check(org_id=current_setting('test.org')::uuid);
+grant usage on schema public to service_role,authenticated;
+grant all on all tables in schema public to service_role;
+grant select,insert,update on public.atlas_ai_requests,public.atlas_ai_messages to authenticated;
+create publication supabase_realtime;

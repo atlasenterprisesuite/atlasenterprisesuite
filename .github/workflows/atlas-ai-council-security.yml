@@ -9,7 +9,19 @@ permissions:
 jobs:
   council-security:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: atlas-test-only
+          POSTGRES_DB: atlas_dialogue_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d atlas_dialogue_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,7 +30,26 @@ jobs:
         with:
           node-version: '24'
       - name: Verify Council authentication and fail-closed boundaries
-        run: node --test tests/node/atlas-ai-council-security-gates.test.mjs
+        run: node --test tests/node/atlas-ai-council-security-gates.test.mjs tests/node/atlas-council-dialogue.test.mjs tests/node/atlas-council-dialogue-gateway.test.mjs tests/node/atlas-dialogue-recovery.test.mjs
+      - name: Enable logical WAL in isolated PostgreSQL service
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -U postgres -d atlas_dialogue_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET wal_level = 'logical';"
+          docker restart "$PG_CONTAINER"
+          for attempt in {1..30}; do
+            if docker exec "$PG_CONTAINER" pg_isready -U postgres -d atlas_dialogue_test; then break; fi
+            sleep 1
+          done
+          test "$(docker exec "$PG_CONTAINER" psql -U postgres -d atlas_dialogue_test -Atqc 'show wal_level')" = logical
+      - name: Verify actual PostgreSQL 17 dialogue concurrency and persistence
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: atlas-test-only
+          PGDATABASE: atlas_dialogue_test
+        run: bash tests/sql/atlas-dialogue-ledger.test.sh
       - name: Verify model continuity and revocation four times
         shell: bash
         run: |
