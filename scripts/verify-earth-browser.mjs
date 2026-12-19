@@ -68,6 +68,65 @@ try {
     }
     await page.setViewportSize({width:1440,height:900});
   }
+  // Exercise the original synthetic GeoLab in the same isolated browser.
+  const geoButton = page.getByRole('button',{name:'GeoLab local',exact:true});
+  const panel = page.getByRole('region',{name:'GeoLab de datos simulados'});
+  const ready = page.getByText('Capa local simulada · no datos geográficos reales',{exact:true});
+  const canvas = page.locator('.gps4d-map canvas.maplibregl-canvas').first();
+  await geoButton.click();
+  await panel.waitFor({state:'visible'});
+  await ready.waitFor({timeout:30000});
+  await panel.getByText(/120 eventos sintéticos/).waitFor();
+  assert.equal(await panel.locator('tbody tr').count(),3);
+  await canvas.waitFor({state:'visible'});
+  const simulated = {scope:'isolated component; offline after map engine initialization',periods:[120],modes:['history'],screens:[],download:null,externalTileRequests:[]};
+  report.geoLab=simulated;
+  await context.setOffline(true);
+  const observe = req => {
+    const url = new URL(req.url());
+    if (['tiles.openfreemap.org','gibs.earthdata.nasa.gov','tiles.arcgis.com','tiles.mapterhorn.com'].includes(url.hostname)) simulated.externalTileRequests.push(url.hostname);
+  };
+  page.on('request',observe);
+  try {
+    await panel.getByLabel('Mes simulado').selectOption('2025-02');
+    await panel.getByText(/150 eventos sintéticos/).waitFor();
+    await ready.waitFor({timeout:30000});
+    simulated.periods.push(150);
+    for (const mode of ['environment','geoart']) {
+      await panel.getByLabel('Visualización').selectOption(mode);
+      await ready.waitFor({timeout:30000});
+      assert.equal(await panel.getByLabel('Visualización').inputValue(),mode);
+      simulated.modes.push(mode);
+      for (const [width,height] of [[1440,900],[390,844]]) {
+        await page.setViewportSize({width,height});
+        await canvas.waitFor({state:'visible'});
+        const size = await canvas.boundingBox();
+        assert.ok(size && size.width>0 && size.height>0,'GeoLab canvas must be visible');
+        const file = 'geolab-'+mode+'-'+width+'.png';
+        await canvas.screenshot({path:resolve(output,file)});
+        simulated.screens.push({mode,width,height,file,sha256:sha256(await readFile(resolve(output,file)))});
+      }
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent('download',{timeout:15000}),
+      panel.getByRole('button',{name:'Descargar GeoJSON simulado'}).click()
+    ]);
+    assert.equal(download.suggestedFilename(),'atlas-synthetic-2025-02.geojson');
+    const data=await readFile(await download.path());
+    const pack=JSON.parse(data.toString('utf8'));
+    assert.equal(pack.provenance,'synthetic');
+    assert.equal(pack.environmentUnit,'simulated-events');
+    assert.equal(pack.period,'2025-02');
+    assert.equal(pack.features.length,3);
+    assert.equal(pack.features.reduce((sum,f)=>sum+f.properties.count,0),150);
+    const file=download.suggestedFilename();
+    await writeFile(resolve(output,file),data);
+    simulated.download={file,sha256:sha256(data),features:3};
+    assert.deepEqual(simulated.externalTileRequests,[],'GeoLab must not request external map tiles while offline');
+  } finally {
+    page.off('request',observe);
+    await context.setOffline(false);
+  }
   assert.equal(report.layers.length,2);
   assert.deepEqual(report.errors,[]);
   report.ok=true;

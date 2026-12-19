@@ -139,8 +139,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install locked application dependencies
-        run: npm ci
+      - name: Install and audit exact-head locked application dependencies
+        run: |
+          npm ci
+          npm audit --audit-level=high
       - name: Verify exact source and prepare isolated browser lab
         env:
           ATLAS_EARTH_SHA: ${{ github.event.pull_request.head.sha }}
