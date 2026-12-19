@@ -52,6 +52,49 @@ export function auditMigrationHistory(localRows, inventory, { projectId, now = n
   };
 }
 
+/**
+ * Compare two recorded database snapshots, not database replay or local SQL.
+ * Additions are observations only: even preserved history cannot authorize release.
+ */
+export function compareRecordedMigrationSnapshots(previous, current, { projectId, now = new Date().toISOString() } = {}) {
+  const errors = [];
+  const beforeRows = Array.isArray(previous?.migrations) ? previous.migrations.map(identity) : [];
+  const afterRows = Array.isArray(current?.migrations) ? current.migrations.map(identity) : [];
+  if (previous?.schemaVersion !== 1 || current?.schemaVersion !== 1) errors.push('unsupported_inventory_schema');
+  if (!projectId || previous?.projectId !== projectId || current?.projectId !== projectId) errors.push('project_mismatch');
+  const oldTime = Date.parse(previous?.observedAt);
+  const newTime = Date.parse(current?.observedAt);
+  const age = Date.parse(now) - newTime;
+  if (!Number.isFinite(oldTime) || !Number.isFinite(newTime) || oldTime > newTime) errors.push('invalid_snapshot_order');
+  if (!Number.isFinite(age) || age < 0 || age > 24 * 60 * 60 * 1000) errors.push('current_inventory_not_fresh');
+  if (!beforeRows.length || !afterRows.length) errors.push('empty_inventory');
+  if (beforeRows.some(row => !valid(row)) || afterRows.some(row => !valid(row))) errors.push('invalid_snapshot_evidence');
+  const before = beforeRows.filter(valid);
+  const after = afterRows.filter(valid);
+  if (duplicates(before).length || duplicates(after).length) errors.push('duplicate_snapshot_versions');
+  const beforeByVersion = new Map(before.map(row => [row.version, row]));
+  const afterByVersion = new Map(after.map(row => [row.version, row]));
+  const added = after.filter(row => !beforeByVersion.has(row.version));
+  const removed = before.filter(row => !afterByVersion.has(row.version));
+  const changed = [];
+  let unchangedCount = 0;
+  for (const row of before) {
+    const next = afterByVersion.get(row.version);
+    if (!next) continue;
+    if (next.name === row.name && next.sourceSha256 === row.sourceSha256) unchangedCount++;
+    else changed.push({ previous: row, current: next });
+  }
+  const historyPreserved = !errors.length && !removed.length && !changed.length;
+  return {
+    schemaVersion: 1, mode: 'read-only-recorded-snapshots', ok: false,
+    status: historyPreserved ? 'recorded-history-preserved' : 'blocked',
+    historyPreserved, liveVerified: false, replayVerified: false, databaseMutated: false,
+    previousCount: beforeRows.length, currentCount: afterRows.length,
+    unchangedCount, added, removed, changed, errors,
+    nextAction: 'Compare recorded history with canonical local SQL and verify an isolated replay before release.'
+  };
+}
+
 export function readLocalMigrationInventory(directory) {
   return readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.sql')).sort((a, b) => a.name.localeCompare(b.name)).map((entry) => {
     const match = entry.name.match(/^(\d+)_(.+)\.sql$/);
@@ -67,17 +110,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const options = {};
     for (let index = 2; index < process.argv.length; index += 2) {
       const flag = process.argv[index];
-      if (!['--inventory', '--project-id', '--migrations', '--output'].includes(flag) || !process.argv[index + 1]) throw new Error('invalid_arguments');
+      if (!['--inventory', '--previous-inventory', '--project-id', '--migrations', '--output'].includes(flag) || !process.argv[index + 1]) throw new Error('invalid_arguments');
       options[flag] = process.argv[index + 1];
     }
     if (!options['--inventory'] || !options['--project-id']) throw new Error('inventory_and_project_required');
     if (options['--output'] && resolve(options['--output']) === resolve(options['--inventory'])) throw new Error('output_would_overwrite_inventory');
     const inventory = JSON.parse(readFileSync(options['--inventory'], 'utf8'));
-    const report = auditMigrationHistory(readLocalMigrationInventory(options['--migrations'] ?? 'supabase/migrations'), inventory, { projectId: options['--project-id'] });
-    const json = JSON.stringify(report, null, 2) + '\n';
-    if (options['--output']) writeFileSync(options['--output'], json);
-    console.log(JSON.stringify({ status: report.status, local: report.localCount, remote: report.remoteCount, missingLocal: report.missingLocal.length, localNotRecorded: report.localNotRecorded.length, sourceMismatch: report.sourceMismatch.length, invalidLocalVersions: report.invalidLocalVersions.length, duplicateLocalVersions: report.duplicateLocalVersions, errors: report.errors }));
-    process.exitCode = report.ok ? 0 : 1;
+    if (options['--previous-inventory']) {
+      if (options['--output'] && resolve(options['--output']) === resolve(options['--previous-inventory'])) throw new Error('output_would_overwrite_previous_inventory');
+      const previous = JSON.parse(readFileSync(options['--previous-inventory'], 'utf8'));
+      const report = compareRecordedMigrationSnapshots(previous, inventory, { projectId: options['--project-id'] });
+      const json = JSON.stringify(report, null, 2) + '\n';
+      if (options['--output']) writeFileSync(options['--output'], json);
+      console.log(JSON.stringify({ status: report.status, historyPreserved: report.historyPreserved, unchanged: report.unchangedCount, added: report.added.length, removed: report.removed.length, changed: report.changed.length, errors: report.errors, replayVerified: false }));
+      // This diagnostic is never an authorization gate: keep exit status fail-closed.
+      process.exitCode = 1;
+    } else {
+      const report = auditMigrationHistory(readLocalMigrationInventory(options['--migrations'] ?? 'supabase/migrations'), inventory, { projectId: options['--project-id'] });
+      const json = JSON.stringify(report, null, 2) + '\n';
+      if (options['--output']) writeFileSync(options['--output'], json);
+      console.log(JSON.stringify({ status: report.status, local: report.localCount, remote: report.remoteCount, missingLocal: report.missingLocal.length, localNotRecorded: report.localNotRecorded.length, sourceMismatch: report.sourceMismatch.length, invalidLocalVersions: report.invalidLocalVersions.length, duplicateLocalVersions: report.duplicateLocalVersions, errors: report.errors }));
+      process.exitCode = report.ok ? 0 : 1;
+    }
   } catch {
     console.error('Migration history audit failed: check arguments and inventory. No database operation was performed.');
     process.exitCode = 2;

@@ -137,3 +137,22 @@ still required. The tax migration remains unverified against live history.
   [RLS without policies](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy),
   [authenticated SECURITY DEFINER execution](https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable),
   [password protection](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection).
+
+
+## Recorded history refresh — 2026-12-19
+
+The canonical Supabase migration catalog was read without DDL, data changes,
+or exporting statement text. SHA-256 was computed on the database using the
+existing normalization and verified against all 319 previous records. The new
+inventory has 321 records: 319 unchanged, two newly recorded, zero removed,
+and zero changed hashes or names. The corresponding snapshot comparison
+report is saved alongside the inventory. The snapshots are dated evidence,
+not permanently fresh inputs.
+
+The existing audit CLI now supports a read-only recorded-history comparison
+with `--previous-inventory` and `--inventory`. It never authorizes release:
+even when the hashes are preserved, it exits 1, sets `ok: false`, and requires
+local source alignment and isolated replay. The prior local-source audit mode
+is unchanged. Supabase's branch status remains MIGRATIONS_FAILED; neither the
+chat-import migration for PR #1120 nor production E2E is certified by this
+comparison.

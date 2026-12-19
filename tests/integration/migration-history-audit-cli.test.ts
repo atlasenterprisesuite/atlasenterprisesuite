@@ -6,6 +6,11 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 describe('migration audit CLI without database credentials', () => {
+  it('runs recorded snapshot integrity contracts without a database connection', () => {
+    const result = spawnSync(process.execPath, ['--test', resolve('tests/node/migration-recorded-snapshot.test.mjs')], { encoding: 'utf8' });
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+  });
+
   it('returns success only for matching evidence, blocks drift and preserves the input', () => {
     const root = mkdtempSync(join(tmpdir(), 'atlas-history-audit-'));
     try {

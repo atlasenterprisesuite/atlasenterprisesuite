@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "mode": "read-only-recorded-snapshots",
+  "ok": false,
+  "status": "recorded-history-preserved",
+  "historyPreserved": true,
+  "liveVerified": false,
+  "replayVerified": false,
+  "databaseMutated": false,
+  "previousCount": 319,
+  "currentCount": 321,
+  "unchangedCount": 319,
+  "added": [
+    {
+      "version": "20261113143649",
+      "name": "atlas_wireless_line_claims",
+      "sourceSha256": "c14f0c2e99eca829fe6a973555b9317f9ed624c0ef49f6614d92c64322bd418f"
+    },
+    {
+      "version": "20261113145248",
+      "name": "atlas_wireless_line_rpc",
+      "sourceSha256": "976c68a3798cee0e277ad8d11ab9f68ad5d4b84b9d399f78f4fcd56cd8c19873"
+    }
+  ],
+  "removed": [],
+  "changed": [],
+  "errors": [],
+  "nextAction": "Compare recorded history with canonical local SQL and verify an isolated replay before release."
+}
