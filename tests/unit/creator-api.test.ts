@@ -4,6 +4,7 @@ import {
   generateCreatorMusic,
   listCreativeEngines,
   listCreativePlans,
+  listCreatorRecordings,
   saveCreativePlan,
   listCreatorProviders
 } from '../../apps/web/src/lib/creatorApi';
@@ -26,6 +27,19 @@ describe('ATLAS Creator browser API', () => {
     await listCreatorProviders();
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toContain('/functions/v1/atlas-creator?api=providers');
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer test-token');
+  });
+
+  it('lists teleprompter recordings through atlas-creator', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, recordings: [{ id: 'rec-1', language: 'es' }] }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const recordings = await listCreatorRecordings();
+    expect(recordings).toHaveLength(1);
+    expect(recordings[0].id).toBe('rec-1');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/functions/v1/atlas-creator?api=recordings');
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer test-token');
   });
 

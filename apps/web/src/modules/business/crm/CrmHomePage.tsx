@@ -4,6 +4,7 @@ import type { CrmConnectionView } from '../../../../../../packages/core/src/crm'
 import { canDisplayEvidenceBackedState } from '../../../../../../packages/core/src/evidence';
 import { ModuleExperiencePage, type ModuleExperienceSection } from '../../../components/ModuleExperiencePage';
 import { crmApi } from './crmApi';
+import { CrmCompanyIntelligenceSimulation } from './CrmCompanyIntelligenceSimulation';
 
 const workspaces = [
   { to: '/crm/leads', title: 'Leads', description: 'Review sales prospects and qualification status from an authorized provider.' },
@@ -122,6 +123,7 @@ export function CrmHomePage() {
       sections={crmSections}
       statusNote="No pipeline totals, revenue, customer counts or activity metrics are shown unless they come from an authorized live provider response."
     >
+      <CrmCompanyIntelligenceSimulation />
       <div className="crm-connection-summary" aria-live="polite">
         {loading ? <span className="crm-status neutral">Checking connections</span> : null}
         {!loading && hubSpot ? (
