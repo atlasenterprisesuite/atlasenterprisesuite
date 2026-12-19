@@ -6,6 +6,8 @@ set -euo pipefail
 [[ "$PGDATABASE" == atlas_dialogue_test ]] || exit 1
 psql -v ON_ERROR_STOP=1 -f tests/sql/atlas-dialogue-ledger-fixture.sql
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261219060000_atlas_dialogue_turn_bus.sql
+[[ $(psql -Atqc 'show wal_level') == logical ]]
+psql -v ON_ERROR_STOP=1 -Atqc "select slot_name from pg_create_logical_replication_slot('atlas_dialogue_test_slot','pgoutput');" >/dev/null
 org=11111111-1111-4111-8111-111111111111
 actor=22222222-2222-4222-8222-222222222222
 other=33333333-3333-4333-8333-333333333333
@@ -45,4 +47,8 @@ winner=$b; [[ $rb == 0 ]] || winner=$c
 sql "select public.atlas_cancel_dialogue('$org','$actor','$winner','dialogue_interrupted');" >/dev/null
 expect_fail dialogue_interrupted "select public.atlas_dialogue_turn('$org','$actor','$winner',1,'openai','late response',null,'[]');"
 [[ $(sql "select count(*) from pg_publication_tables where pubname='supabase_realtime' and tablename='atlas_ai_messages'") == 1 ]]
-echo 'PASS: PostgreSQL 17 atomic turns, simultaneous claim, duplicate, cancel, tenant isolation, permission and audit/publication contracts'
+# Decode actual committed INSERT changes from the existing publication using pgoutput.
+# Its binary protocol starts each Insert message with byte 73 (ASCII I).
+[[ $(psql -v ON_ERROR_STOP=1 -Atqc "select count(*) from pg_logical_slot_get_binary_changes('atlas_dialogue_test_slot',null,null,'proto_version','1','publication_names','supabase_realtime') where get_byte(data,0)=73;") -ge 4 ]]
+psql -v ON_ERROR_STOP=1 -Atqc "select pg_drop_replication_slot('atlas_dialogue_test_slot');" >/dev/null
+echo 'PASS: PostgreSQL 17 atomic turns, simultaneous claim, duplicate, cancel, tenant isolation, permission and audit and actual publication WAL changes'

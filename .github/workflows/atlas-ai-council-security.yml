@@ -31,6 +31,17 @@ jobs:
           node-version: '24'
       - name: Verify Council authentication and fail-closed boundaries
         run: node --test tests/node/atlas-ai-council-security-gates.test.mjs tests/node/atlas-council-dialogue.test.mjs tests/node/atlas-council-dialogue-gateway.test.mjs
+      - name: Enable logical WAL in isolated PostgreSQL service
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -U postgres -d atlas_dialogue_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET wal_level = 'logical';"
+          docker restart "$PG_CONTAINER"
+          for attempt in {1..30}; do
+            if docker exec "$PG_CONTAINER" pg_isready -U postgres -d atlas_dialogue_test; then break; fi
+            sleep 1
+          done
+          test "$(docker exec "$PG_CONTAINER" psql -U postgres -d atlas_dialogue_test -Atqc 'show wal_level')" = logical
       - name: Verify actual PostgreSQL 17 dialogue concurrency and persistence
         env:
           PGHOST: 127.0.0.1
