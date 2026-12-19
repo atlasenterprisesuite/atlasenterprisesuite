@@ -27,6 +27,10 @@ The adapter refuses to write private chat output under the current repository, u
 - The adapter has no capability to read inaccessible personal ChatGPT chats, to sync the full personal chat history automatically, or to preserve all non-text material.
 - Avoid automatically routing personal financial, legal, health or family information to organization modules.
 
+## Read-only intervention references
+
+For a selected conversation segment, both the editable intake preview and the stored draft review display references to pull requests explicitly mentioned as `ATLAS PR #123` or by a canonical ATLAS GitHub pull request URL. References are derived locally from the visible text, deduplicated and bounded; redaction is reflected immediately. They are unverified pointers, not CI evidence or execution authorizations. The link opens GitHub only on explicit user navigation. No transcript is sent to GitHub, no background lookup runs, and the existing draft-only import and approval gates are unchanged.
+
 ## Illustrative module mapping
 
 | Topics | Canonical module IDs |

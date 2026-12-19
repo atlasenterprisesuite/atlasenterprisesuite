@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ChatPullRequestReferences } from './ChatPullRequestReferences';
 import { importAtlasMemoryDrafts, type AtlasMemoryImportDraft } from './memoryApi';
 
 type ReviewRow = {
@@ -160,6 +161,7 @@ export function ChatImportReviewPanel({ canImport, onImported }: {
             <label className="field"><span>Review and redact content before importing</span>
               <textarea rows={7} maxLength={12000} value={row.text} onChange={event => editRow(index, { text: event.target.value })} />
             </label>
+            <ChatPullRequestReferences text={row.text} />
             <label className="field"><span>Proposed module IDs (comma-separated)</span>
               <input value={row.modules} onChange={event => editRow(index, { modules: event.target.value })} />
             </label>

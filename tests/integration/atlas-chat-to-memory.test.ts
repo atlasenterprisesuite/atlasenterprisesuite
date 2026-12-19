@@ -18,6 +18,13 @@ function run(input: string, outDir: string) {
 }
 
 describe('ATLAS 777 Chat -> Knowledge offline intake', () => {
+  it('runs the focused read-only pull request reference contracts', () => {
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', '--test', resolve('tests/node/atlas-chat-pr-references.test.mjs')], {
+      encoding: 'utf8'
+    });
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+  });
+
   it('uses a selected ChatGPT conversation branch, routes by canonical modules and never approves', () => {
     inTemporaryDirectory(directory => {
       const input = join(directory, 'conversations.json');

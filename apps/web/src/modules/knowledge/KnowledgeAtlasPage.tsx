@@ -14,6 +14,7 @@ import {
   type AtlasMemoryStats
 } from './memoryApi';
 import { ChatImportReviewPanel } from './ChatImportReviewPanel';
+import { ChatPullRequestReferences } from './ChatPullRequestReferences';
 
 const KINDS: AtlasMemoryKind[] = ['decision','requirement','workflow','configuration','evidence','note'];
 const PAGE_SIZE = 50;
@@ -376,6 +377,7 @@ export function KnowledgeAtlasPage({
                     <p className="muted">Check source and remove personal information before approval. This view cannot edit a draft: if redaction is needed, do not approve it. Use a sanitized draft through the governed intake process.</p>
                     <p className="muted">Source reference: {record.source_ref || 'Missing'} · Restricted: {record.sensitivity === 'restricted' ? 'Yes' : 'No'}</p>
                     <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto' }}>{String(record.content_json?.text ?? '')}</pre>
+                    <ChatPullRequestReferences text={record.content_json?.text} />
                     <label className="field">
                       <input type="checkbox" checked={reviewedId === record.id} onChange={event => setReviewedId(event.target.checked ? record.id : null)} />
                       <span>I reviewed the source, its module mapping, and confirmed that this draft is safe to publish as organizational knowledge.</span>
