@@ -109,6 +109,17 @@ class ConcurrencyContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             suite.policy_override_sql("payroll_transition_run", "bad", self.row, "owner")
 
+    def test_bootstrap_pins_all_acl_and_domain_candidates(self):
+        import hashlib
+        directory = Path(__file__).parent
+        bootstrap = (directory / "atlas-777-native-bootstrap.py").read_text()
+        for name in ("atlas-777-domain-scope-repair-candidate.sql",
+                     "atlas-777-central-acl-repair-candidate.sql",
+                     "atlas-777-default-acl-repair-candidate.sql"):
+            raw = (directory / name).read_bytes()
+            blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + bytes(1) + raw).hexdigest()
+            self.assertIn(blob, bootstrap, name)
+
     def test_complete_inventory(self):
         self.assertEqual(set(suite.CONCURRENT_LOCKS), set(suite.SIGNATURES))
         self.assertEqual(len(suite.CONCURRENT_LOCKS), 22)

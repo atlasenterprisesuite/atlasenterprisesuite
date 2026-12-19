@@ -194,6 +194,9 @@ enable_signup = false
                 'public.identity_role_permissions'::regclass,'public.organization_role_permissions'::regclass,
                 'public.audit_logs'::regclass,'public.profiles'::regclass) AND x.privilege_type='TRUNCATE' ORDER BY 1,2,3;""")
             central_acl = root / 'tests/security/atlas-777-central-acl-repair-candidate.sql'
+            require(central_acl.is_file() and not central_acl.is_symlink() and central_acl.resolve().is_relative_to(root), 'P0_CENTRAL_ACL_PATH')
+            central_raw = central_acl.read_bytes()
+            require(hashlib.sha1(b'blob ' + str(len(central_raw)).encode() + bytes(1) + central_raw).hexdigest() == 'e51ac146abca615839b03722ae8e4d46aef6a557', 'P0_CENTRAL_ACL_BLOB_MISMATCH')
             sql('-f', str(central_acl))
             sql('-f', str(central_acl))  # exact idempotency proof
             print('LAB_ONLY_TRUNCATE_ACL_CANDIDATE_CHECKED; original preflight follows', flush=True)
@@ -222,7 +225,7 @@ enable_signup = false
             repair = root / 'tests/security/atlas-777-domain-scope-repair-candidate.sql'
             require(repair.is_file() and not repair.is_symlink() and repair.resolve().is_relative_to(root), 'P0_DOMAIN_REPAIR_PATH')
             repair_raw = repair.read_bytes()
-            require(hashlib.sha1(b'blob ' + str(len(repair_raw)).encode() + bytes(1) + repair_raw).hexdigest() == '045545975a79190c679b4eaee359535fd8e5471e', 'P0_DOMAIN_REPAIR_BLOB_MISMATCH')
+            require(hashlib.sha1(b'blob ' + str(len(repair_raw)).encode() + bytes(1) + repair_raw).hexdigest() == 'e0f1986bcca9c54f64b48fcb900d3f856f30a755', 'P0_DOMAIN_REPAIR_BLOB_MISMATCH')
             print('DOMAIN_SCOPE_REPAIR_SHA256 ' + hashlib.sha256(repair_raw).hexdigest(), flush=True)
             sql('-1', '-f', str(repair))
             # Verify catalog count, not the stale historical advisor total.
@@ -289,6 +292,14 @@ enable_signup = false
             # never convert a failure into a pass.
             analytics = runpy.run_path(str(root / 'tests/security/atlas-777-analytics-native-suite.py'))
             analytics['run_analytics_suite'](sql, request, require, token, other_token, user, other_user, pg, work, root)
+            # Check future defaults independently of the historical migration replay.
+            defaults = root / 'tests/security/atlas-777-default-acl-repair-candidate.sql'
+            require(defaults.is_file() and not defaults.is_symlink() and defaults.resolve().is_relative_to(root), 'P0_DEFAULT_ACL_PATH')
+            defaults_raw = defaults.read_bytes()
+            require(hashlib.sha1(b'blob ' + str(len(defaults_raw)).encode() + bytes(1) + defaults_raw).hexdigest() == '51362f7d1a0e41928fa0db18aa5b4e0d57aeb524', 'P0_DEFAULT_ACL_BLOB_MISMATCH')
+            sql('-f', str(defaults))
+            sql('-f', str(defaults))
+            print('LAB_DEFAULT_ACL_EFFECTIVE_IDEMPOTENCY_OK; managed-provider creator remains separate', flush=True)
             if domain_failure is not None:
                 raise domain_failure
         finally:
