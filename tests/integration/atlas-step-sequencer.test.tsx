@@ -22,6 +22,11 @@ describe('Remix Studio local sequencer', () => {
     expect(constructor).not.toHaveBeenCalled();
     expect(screen.getByRole('button', {name: 'Stop sequence'})).toBeDisabled();
   });
+  it('exposes local export but does not render or download on mount', () => {
+    render(<StepSequencer />);
+    expect(screen.queryByRole('link', {name:'Download WAV'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name:'Render instrumental WAV'})).toBeEnabled();
+  });
   it('reports unsupported audio without claiming playback', async () => {
     vi.stubGlobal('AudioContext', undefined);
     render(<StepSequencer />);
