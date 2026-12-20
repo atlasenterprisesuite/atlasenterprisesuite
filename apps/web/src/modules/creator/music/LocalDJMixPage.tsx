@@ -4,6 +4,7 @@ import { CAMELOT_KEYS, normalizeBpm, reorderMixTracks, transitionCompatibility, 
 import { analyzeLocalAudioFile, type LocalAudioDNA } from '../../../../../../packages/creator/audio/local_analysis';
 import { NeuroacousticSoundLab } from './NeuroacousticSoundLab';
 import { StepSequencer } from './StepSequencer';
+import { StemStudio } from './StemStudio';
 import { MusicChatHistoryPanel } from './MusicChatHistoryPanel';
 import './local-dj-mix.css';
 
@@ -134,7 +135,7 @@ export class LocalCrossfadeSession {
 }
 
 export function LocalDJMixPage() {
-  const [mode, setMode] = useState<'dj' | 'sequence'>('dj');
+  const [mode, setMode] = useState<'dj' | 'sequence' | 'stems'>('dj');
   const [tracks, setTracks] = useState<LocalTrack[]>([]);
   const [fadeSeconds, setFadeSeconds] = useState(6);
   const [status, setStatus] = useState<PlayState>('idle');
@@ -283,10 +284,11 @@ export function LocalDJMixPage() {
       <span className="atlas-dj-chip">Browser-local · No provider required</span>
     </header>
     <div className="atlas-dj-buttons" aria-label="Music studio mode">
-      <button type="button" aria-pressed={mode === 'dj'} onClick={() => { halt(); setMode('dj'); }}>Local DJ &amp; Sound Lab</button>
-      <button type="button" aria-pressed={mode === 'sequence'} onClick={() => { halt(); setMode('sequence'); }}>Remix Studio</button>
+      <button type="button" aria-pressed={mode === 'dj'} onClick={() => { if (mode === 'dj') return; halt(); setMode('dj'); }}>Local DJ &amp; Sound Lab</button>
+      <button type="button" aria-pressed={mode === 'sequence'} onClick={() => { if (analyzingId) cancelAnalysis(); halt(); setMode('sequence'); }}>Remix Studio</button>
+      <button type="button" aria-pressed={mode === 'stems'} onClick={() => { if (analyzingId) cancelAnalysis(); halt(); setMode('stems'); }}>Stem Studio</button>
     </div>
-    {mode === 'sequence' ? <StepSequencer /> : <>
+    {mode === 'stems' ? <StemStudio /> : mode === 'sequence' ? <StepSequencer /> : <>
     <div className="atlas-dj-panel">
       <label className="atlas-dj-upload">
         <span>Add audio files (up to 24, 100 MB each)</span>
@@ -339,7 +341,7 @@ export function LocalDJMixPage() {
     <NeuroacousticSoundLab />
     </>}
     <MusicChatHistoryPanel />
-    <p className="atlas-dj-disclaimer">Private, temporary playback and estimated signal analysis. Files never leave this page. Audio DNA decodes at most 30 MB per file and inspects at most the first 90 seconds, using a heuristic that can return unknown or incorrect BPM/key. Waveform bars show relative RMS amplitude of the analyzed portion only; signal scores are not calibrated probabilities. No audio export, recording, cloud persistence, license validation, guaranteed beat detection, beat synchronization or mastering is claimed. Do not use copyrighted files for public or commercial distribution without appropriate rights.</p>
+    <p className="atlas-dj-disclaimer">Private, temporary playback and estimated signal analysis. Files never leave this page. Audio DNA decodes at most 30 MB per file and inspects at most the first 90 seconds, using a heuristic that can return unknown or incorrect BPM/key. Waveform bars show relative RMS amplitude of the analyzed portion only; signal scores are not calibrated probabilities. Local WAV/MIDI exports are limited to the explicitly described experimental tools. No recording, cloud persistence, license validation, guaranteed beat detection, beat synchronization or mastering is claimed. Do not use copyrighted files for public or commercial distribution without appropriate rights.</p>
   </section>;
 }
 
