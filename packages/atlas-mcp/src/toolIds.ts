@@ -6,7 +6,9 @@ export const toolIds = [
   'atlas.agent.delegate', 'atlas.agent.respond', 'atlas.repo.inspect', 'atlas.code.propose',
   'atlas.test.run', 'atlas.review.request', 'atlas.pr.create', 'atlas.ci.verify',
   'atlas.deploy.request', 'atlas.audit.read',
-  'atlas.intelligence.ask', 'atlas.intelligence.council', 'atlas.intelligence.providers'
+  'atlas.intelligence.ask', 'atlas.intelligence.council', 'atlas.intelligence.providers',
+  'atlas.videos.list', 'atlas.videos.read', 'atlas.videos.assets',
+  'atlas.videos.recordings', 'atlas.videos.providers', 'atlas.videos.preview'
 ] as const;
 
 export type AtlasToolId = (typeof toolIds)[number];
@@ -29,7 +31,13 @@ export const toolPermission: Record<AtlasToolId, AiPermission> = {
   'atlas.audit.read': 'ai.audit.read',
   'atlas.intelligence.ask': 'ai.intelligence.use',
   'atlas.intelligence.council': 'ai.intelligence.use',
-  'atlas.intelligence.providers': 'ai.intelligence.providers'
+  'atlas.intelligence.providers': 'ai.intelligence.providers',
+  'atlas.videos.list': 'ai.videos.read',
+  'atlas.videos.read': 'ai.videos.read',
+  'atlas.videos.assets': 'ai.videos.read',
+  'atlas.videos.recordings': 'ai.videos.read',
+  'atlas.videos.providers': 'ai.videos.read',
+  'atlas.videos.preview': 'ai.videos.read'
 };
 
 export function visibleToolIds(actor: AtlasActor, policies: Record<string, AtlasActorPolicy> = DEFAULT_ACTOR_POLICIES): AtlasToolId[] {

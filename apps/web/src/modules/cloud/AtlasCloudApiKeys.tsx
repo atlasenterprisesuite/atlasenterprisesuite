@@ -8,7 +8,8 @@ const READ_ONLY_SCOPES = [
   { scope: 'cloud.resources.read', label: 'Resources', hint: 'Projects and the service registry' },
   { scope: 'cloud.observability.read', label: 'Observability', hint: 'Summary and incidents' },
   { scope: 'cloud.project.read', label: 'Project detail', hint: 'One project with tasks and milestones' },
-  { scope: 'cloud.domain.verify', label: 'Domain verification', hint: 'Public TXT DNS evidence' }
+  { scope: 'cloud.domain.verify', label: 'Domain verification', hint: 'Public TXT DNS evidence' },
+  { scope: 'videos.read', label: 'Videos', hint: 'Creator/Studio video inventory (read-only)' }
 ] as const;
 
 type ApiKeyStatus = 'active' | 'revoked' | 'expired';

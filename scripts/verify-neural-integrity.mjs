@@ -120,11 +120,14 @@ export function evaluateNeuralIntegrity() {
   ]) &&
     includesAll(readiness, ['!persistence.durable', 'persistence_not_durable']) &&
     // Persistence is resolved once from env and shared by the runtime, the
-    // intelligence service and the policy-denial audit writer (http.ts).
+    // intelligence service, the videos service and the policy-denial audit
+    // writer (http.ts). Both services' operations are merged into the one
+    // runtime operations object.
     includesAll(http, [
       'const persistence = resolvePersistence(process.env)',
       'createAtlasRuntime({',
-      'operations: createIntelligenceService({',
+      'createIntelligenceService({ env: process.env, scope, persistence }).operations,',
+      'createVideosService({ env: process.env, scope, persistence }).operations,',
     ]);
 
   const app = read('apps/web/src/App.tsx');

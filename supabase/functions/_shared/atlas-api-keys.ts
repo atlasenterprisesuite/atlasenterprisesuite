@@ -15,7 +15,8 @@ export const ATLAS_API_KEY_SCOPES = [
   'cloud.resources.read',
   'cloud.observability.read',
   'cloud.project.read',
-  'cloud.domain.verify'
+  'cloud.domain.verify',
+  'videos.read'
 ] as const;
 export type AtlasApiKeyScope = (typeof ATLAS_API_KEY_SCOPES)[number];
 
@@ -24,7 +25,15 @@ export const ATLAS_API_KEY_SCOPE_PERMISSIONS: Record<AtlasApiKeyScope, string[]>
   'cloud.resources.read': ['projects.read'],
   'cloud.observability.read': ['observability.read', 'incidents.read'],
   'cloud.project.read': ['projects.read'],
-  'cloud.domain.verify': ['projects.read']
+  'cloud.domain.verify': ['projects.read'],
+  // atlas.videos.*: no additional identity permission. The underlying data
+  // permission is creator.read, which packages/creator/permissions.ts grants
+  // to every active organization member, so api_keys.manage — already
+  // required by the INSERT policy for any key — is the effective creation
+  // gate. A key can only read what its creator could read. This is not the
+  // PR #1169 hole: that hole let a key carry a scope its creator lacked;
+  // here the creator holds creator.read by definition of active membership.
+  'videos.read': []
 };
 
 // PR #1169: the permission codes a caller must hold to request these scopes.

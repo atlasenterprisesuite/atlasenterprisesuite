@@ -105,9 +105,17 @@ describe('ATLAS Cloud API keys', () => {
       'cloud.resources.read',
       'cloud.observability.read',
       'cloud.project.read',
-      'cloud.domain.verify'
+      'cloud.domain.verify',
+      'videos.read'
     ]);
     expect(ATLAS_API_KEY_SCOPE_PERMISSIONS['cloud.observability.read']).toEqual(['observability.read', 'incidents.read']);
+    // videos.read maps to no additional identity permission: the underlying
+    // data permission is creator.read, which every active organization member
+    // holds (packages/creator/permissions.ts), so api_keys.manage — already
+    // required by the INSERT policy for any key — is the effective creation
+    // gate. A key can only read what its creator could read.
+    expect(ATLAS_API_KEY_SCOPE_PERMISSIONS['videos.read']).toEqual([]);
+    expect(requiredPermissionsForScopes(['videos.read'])).toEqual([]);
     const scopes = ['cloud.resources.read', 'cloud.observability.read'];
     const key = { scopes } as AtlasApiKeyRecord;
     expect(apiKeyHasScope(key, 'cloud.resources.read')).toBe(true);

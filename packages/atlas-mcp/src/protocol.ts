@@ -34,7 +34,13 @@ const descriptions: Record<AtlasToolId, string> = {
   'atlas.audit.read': 'Read redacted audit events for one task.',
   'atlas.intelligence.ask': 'Ask the ATLAS megaorchestrator one question; it classifies the task, routes to the best provider and returns one answer.',
   'atlas.intelligence.council': 'Run at least two providers in parallel and return one synthesized answer with provenance; write actions always escalate here.',
-  'atlas.intelligence.providers': 'List provider readiness, cost policy and the task routing table for this organization.'
+  'atlas.intelligence.providers': 'List provider readiness, cost policy and the task routing table for this organization.',
+  'atlas.videos.list': 'List Creator/Studio video productions for this organization, with optional status filter and pagination.',
+  'atlas.videos.read': 'Read one video production with its generation jobs and assets.',
+  'atlas.videos.assets': 'List video assets for this organization, optionally for one production.',
+  'atlas.videos.recordings': 'List teleprompter recordings for this organization, with pagination.',
+  'atlas.videos.providers': 'List video provider readiness (five external providers plus ATLAS Native) for this organization.',
+  'atlas.videos.preview': 'Create a 900-second signed preview URL for one video asset or teleprompter recording; the preview is audited.'
 };
 
 function intelligenceSchema(): Record<string, unknown> {
@@ -64,6 +70,37 @@ function toolSchema(name: AtlasToolId): Record<string, unknown> {
   }
   if (name === 'atlas.intelligence.providers') {
     return { type: 'object', properties: {}, additionalProperties: false };
+  }
+  if (name === 'atlas.videos.list') {
+    return {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['draft', 'validating', 'blocked', 'ready', 'submitting', 'generating', 'completed', 'failed'] },
+        production_id: { type: 'string' },
+        limit: { type: 'number' },
+        offset: { type: 'number' }
+      },
+      additionalProperties: false
+    };
+  }
+  if (name === 'atlas.videos.read') {
+    return { type: 'object', properties: { production_id: { type: 'string' } }, required: ['production_id'], additionalProperties: false };
+  }
+  if (name === 'atlas.videos.assets') {
+    return { type: 'object', properties: { production_id: { type: 'string' } }, additionalProperties: false };
+  }
+  if (name === 'atlas.videos.recordings') {
+    return { type: 'object', properties: { limit: { type: 'number' }, offset: { type: 'number' } }, additionalProperties: false };
+  }
+  if (name === 'atlas.videos.providers') {
+    return { type: 'object', properties: {}, additionalProperties: false };
+  }
+  if (name === 'atlas.videos.preview') {
+    return {
+      type: 'object',
+      properties: { asset_id: { type: 'string' }, recording_id: { type: 'string' } },
+      additionalProperties: false
+    };
   }
   return { type: 'object', additionalProperties: true };
 }

@@ -17,14 +17,15 @@ export interface AtlasActorPolicy {
 const readTools: readonly AtlasToolId[] = ['atlas.task.read', 'atlas.task.readiness', 'atlas.repo.inspect', 'atlas.ci.verify', 'atlas.audit.read', 'atlas.review.request'];
 const intelligenceRead: readonly AtlasToolId[] = ['atlas.intelligence.providers'];
 const intelligenceFull: readonly AtlasToolId[] = ['atlas.intelligence.ask', 'atlas.intelligence.council', 'atlas.intelligence.providers'];
+const videosRead: readonly AtlasToolId[] = ['atlas.videos.list', 'atlas.videos.read', 'atlas.videos.assets', 'atlas.videos.recordings', 'atlas.videos.providers', 'atlas.videos.preview'];
 const writeTools: readonly AtlasToolId[] = ['atlas.code.propose', 'atlas.test.run', 'atlas.pr.create'];
 
 export const DEFAULT_ACTOR_POLICIES: Record<string, AtlasActorPolicy> = {
-  'atlas-gemini-analyst': { tools: [...readTools, ...intelligenceFull] },
-  'atlas-openai-reader': { tools: [...readTools, ...intelligenceRead] },
-  'atlas-copilot-reader': { tools: [...readTools, ...intelligenceRead] },
-  'atlas-openai-engineer': { tools: [...readTools, ...writeTools, ...intelligenceFull] },
-  'atlas-copilot-engineer': { tools: [...readTools, ...writeTools, ...intelligenceFull] },
+  'atlas-gemini-analyst': { tools: [...readTools, ...intelligenceFull, ...videosRead] },
+  'atlas-openai-reader': { tools: [...readTools, ...intelligenceRead, ...videosRead] },
+  'atlas-copilot-reader': { tools: [...readTools, ...intelligenceRead, ...videosRead] },
+  'atlas-openai-engineer': { tools: [...readTools, ...writeTools, ...intelligenceFull, ...videosRead] },
+  'atlas-copilot-engineer': { tools: [...readTools, ...writeTools, ...intelligenceFull, ...videosRead] },
 };
 
 export function actorPolicyFor(actorId: string, policies: Record<string, AtlasActorPolicy> = DEFAULT_ACTOR_POLICIES): AtlasActorPolicy | null {

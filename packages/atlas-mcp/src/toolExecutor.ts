@@ -27,6 +27,12 @@ export interface AtlasMcpOperations {
   intelligenceAsk?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
   intelligenceCouncil?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
   intelligenceProviders?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosList?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosRead?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosAssets?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosRecordings?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosProviders?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
+  videosPreview?: (args: Record<string, unknown>, actor: AtlasActor) => Promise<unknown>;
 }
 
 export interface AtlasPolicyDenial {
@@ -142,6 +148,36 @@ export class ToolExecutor {
       case 'atlas.intelligence.providers': {
         const operation = this.options.operations?.intelligenceProviders;
         if (!operation) throw new Error('ATLAS intelligence adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.list': {
+        const operation = this.options.operations?.videosList;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.read': {
+        const operation = this.options.operations?.videosRead;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.assets': {
+        const operation = this.options.operations?.videosAssets;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.recordings': {
+        const operation = this.options.operations?.videosRecordings;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.providers': {
+        const operation = this.options.operations?.videosProviders;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
+        return operation(args, actor);
+      }
+      case 'atlas.videos.preview': {
+        const operation = this.options.operations?.videosPreview;
+        if (!operation) throw new Error('ATLAS videos adapter is not configured');
         return operation(args, actor);
       }
       case 'atlas.task.claim':
