@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AW_FINANCE_FIRM, BRAND_PRINT_PROMO_DELIVERABLES, BUSINESS_LAUNCH_360, assertAdvisoryScope, calculateLaunchReadiness, canAdvancePromoOrder } from '../../packages/advisory/src';
+import { AW_FINANCE_FIRM, BRAND_PRINT_PROMO_DELIVERABLES, BUSINESS_LAUNCH_360, LAUNCH_READINESS_DIMENSIONS, type ReadinessEvidence, assertAdvisoryScope, calculateLaunchReadiness, canAdvancePromoOrder } from '../../packages/advisory/src';
 
 describe('ATLAS Advisory Office', () => {
   it('boots AW Finance as firm 001 without invented business metrics', () => {
@@ -15,6 +15,25 @@ describe('ATLAS Advisory Office', () => {
     const result = calculateLaunchReadiness({business_setup:true,brand:true,website:false,contact_channels:false,crm:false,payments:false,accounting:false,marketing:false,compliance:false,analytics:false});
     expect(result.score).toBe(20);
     expect(result.missing).toContain('website');
+  });
+  it('keeps every readiness combination bounded and ordered', () => {
+    for (let mask = 0; mask < 2 ** LAUNCH_READINESS_DIMENSIONS.length; mask++) {
+      const expected = LAUNCH_READINESS_DIMENSIONS.filter((_, i) => Boolean(mask & (1 << i)));
+      const actual = calculateLaunchReadiness(Object.fromEntries(expected.map(d => [d, true])));
+      expect(actual).toEqual({
+        score: expected.length * 10,
+        verified: expected,
+        missing: LAUNCH_READINESS_DIMENSIONS.filter(d => !expected.includes(d))
+      });
+    }
+  });
+  it('counts only explicit canonical boolean evidence', () => {
+    const evidence = { brand: true, website: 'true', crm: 1, extra: true } as unknown as Partial<ReadinessEvidence>;
+    expect(calculateLaunchReadiness(evidence)).toEqual({
+      score: 10,
+      verified: ['brand'],
+      missing: LAUNCH_READINESS_DIMENSIONS.filter(d => d !== 'brand')
+    });
   });
   it('requires proof approval before a print order', () => {
     expect(canAdvancePromoOrder('proof_pending','ordered')).toBe(false);

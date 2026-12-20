@@ -456,17 +456,22 @@ function LaunchPage() {
   const loadEvidence = useCallback(async () => {
     if (!selectedId) { setEvidence([]); return; }
     try { setEvidence(await listAdvisoryLaunchEvidence(selectedId)); setError(''); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to load launch evidence'); }
+    catch (cause) { setEvidence([]); setError(cause instanceof Error ? cause.message : 'Unable to load launch evidence'); }
   }, [selectedId]);
 
   useEffect(() => { void loadEvidence(); }, [loadEvidence]);
 
+  const selectedEngagement = launchEngagements.find(item => item.id === selectedId);
+  const scopedEvidence = useMemo(() => evidence.filter(item => selectedEngagement &&
+    item.engagement_id === selectedEngagement.id && item.org_id === selectedEngagement.org_id &&
+    item.firm_id === selectedEngagement.firm_id), [evidence, selectedEngagement]);
   const readinessRecord = useMemo(() => {
     const base = Object.fromEntries(LAUNCH_READINESS_DIMENSIONS.map((item) => [item,false])) as ReadinessEvidence;
-    for (const item of evidence) if (item.status === 'verified') base[item.dimension] = true;
+    for (const item of scopedEvidence) if (item.status === 'verified') base[item.dimension] = true;
     return base;
-  }, [evidence]);
+  }, [scopedEvidence]);
   const readiness = calculateLaunchReadiness(readinessRecord);
+  const nextDimension = readiness.missing[0];
 
   async function verify(event: FormEvent) {
     event.preventDefault();
@@ -493,8 +498,15 @@ function LaunchPage() {
     {launchEngagements.length === 0 ? <div className="empty-state"><strong>No Business Launch 360 engagement</strong><span>Create one from Engagements before recording readiness evidence.</span></div> :
       <>
         <label className="field"><span>Launch engagement</span><select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>{launchEngagements.map((engagement) => <option key={engagement.id} value={engagement.id}>{engagement.title}</option>)}</select></label>
+        <div className="notice" role="status">
+          {nextDimension ? <>
+            <strong>Suggested next step: {dimensionLabels[nextDimension]}</strong>
+            <p>Collect and review evidence, then record it below. This recommendation does not initiate external actions.</p>
+            <button type="button" onClick={() => setDimension(nextDimension)}>Select evidence dimension</button>
+          </> : <p>All ten readiness dimensions are recorded as verified. Release approval and production certification are separate.</p>}
+        </div>
         <div className="readiness-grid">{LAUNCH_READINESS_DIMENSIONS.map((item) => {
-          const row = evidence.find((entry) => entry.dimension === item);
+          const row = scopedEvidence.find((entry) => entry.dimension === item);
           return <article key={item} className={row?.status === 'verified' ? 'verified' : ''}><strong>{dimensionLabels[item]}</strong><span>{row?.status || 'no evidence'}</span><small>{row?.evidence_reference || 'Evidence reference required for verification.'}</small></article>;
         })}</div>
         <form className="feature-card advisory-form" onSubmit={verify}>

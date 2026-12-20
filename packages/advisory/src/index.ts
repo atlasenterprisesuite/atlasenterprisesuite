@@ -57,10 +57,12 @@ export const BRAND_PRINT_PROMO_DELIVERABLES = [
   'storefront_vehicle_concepts','sales_offer_assets'
 ] as const;
 
-export function calculateLaunchReadiness(evidence: ReadinessEvidence) {
-  const entries = Object.entries(evidence) as [LaunchEvidenceDimension, boolean][];
-  const verified = entries.filter(([, value]) => value).map(([dimension]) => dimension);
-  return { score: verified.length * 10, verified, missing: entries.filter(([, value]) => !value).map(([dimension]) => dimension) };
+export function calculateLaunchReadiness(evidence: Partial<ReadinessEvidence>) {
+  const verified = LAUNCH_READINESS_DIMENSIONS.filter(
+    dimension => Object.prototype.hasOwnProperty.call(evidence, dimension) && evidence[dimension] === true
+  );
+  const missing = LAUNCH_READINESS_DIMENSIONS.filter(dimension => !verified.includes(dimension));
+  return { score: verified.length * 10, verified, missing };
 }
 
 export function assertAdvisoryScope(
