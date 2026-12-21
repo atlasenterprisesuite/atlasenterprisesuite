@@ -9,6 +9,7 @@ export interface MicrophoneAdapter {
 }
 
 export class BrowserMicrophoneAdapter implements MicrophoneAdapter {
+  private starting = false;
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
   private audioContext: AudioContext | null = null;
@@ -36,40 +37,61 @@ export class BrowserMicrophoneAdapter implements MicrophoneAdapter {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' || typeof AudioContext === 'undefined') {
       throw new Error('microphone_unavailable');
     }
-    if (this.stream) throw new Error('recording_already_started');
+    if (this.starting || this.stream) throw new Error('recording_already_started');
+    this.starting = true;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this.chunks = [];
+      this.frameRms = [];
+      this.peak = 0;
 
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    this.chunks = [];
-    this.frameRms = [];
-    this.peak = 0;
+      this.audioContext = new AudioContext();
+      const source = this.audioContext.createMediaStreamSource(this.stream);
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 2048;
+      source.connect(this.analyser);
 
-    this.audioContext = new AudioContext();
-    const source = this.audioContext.createMediaStreamSource(this.stream);
-    this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 2048;
-    source.connect(this.analyser);
+      const data = new Float32Array(this.analyser.fftSize);
+      this.timer = setInterval(() => {
+        if (!this.analyser) return;
+        this.analyser.getFloatTimeDomainData(data);
+        let sumSq = 0;
+        let framePeak = 0;
+        for (const sample of data) {
+          const absolute = Math.abs(sample);
+          if (absolute > framePeak) framePeak = absolute;
+          sumSq += sample * sample;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        this.frameRms.push(rms);
+        if (framePeak > this.peak) this.peak = framePeak;
+      }, 100);
 
-    const data = new Float32Array(this.analyser.fftSize);
-    this.timer = setInterval(() => {
-      if (!this.analyser) return;
-      this.analyser.getFloatTimeDomainData(data);
-      let sumSq = 0;
-      let framePeak = 0;
-      for (const sample of data) {
-        const absolute = Math.abs(sample);
-        if (absolute > framePeak) framePeak = absolute;
-        sumSq += sample * sample;
-      }
-      const rms = Math.sqrt(sumSq / data.length);
-      this.frameRms.push(rms);
-      if (framePeak > this.peak) this.peak = framePeak;
-    }, 100);
-
-    this.recorder = new MediaRecorder(this.stream);
-    this.recorder.addEventListener('dataavailable', (event) => {
-      if (event.data.size > 0) this.chunks.push(event.data);
-    });
-    this.recorder.start();
+      this.recorder = new MediaRecorder(this.stream);
+      const recorder = this.recorder;
+      recorder.addEventListener('dataavailable', (event) => {
+        if (this.recorder === recorder && event.data.size > 0) this.chunks.push(event.data);
+      });
+      this.recorder.start();
+    } catch (error) {
+      const recorder = this.recorder;
+      this.recorder = null;
+      if (this.timer !== null) clearInterval(this.timer);
+      this.timer = null;
+      this.stream?.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+      const context = this.audioContext;
+      this.audioContext = null;
+      this.analyser = null;
+      this.chunks = [];
+      this.frameRms = [];
+      this.peak = 0;
+      try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch { /* tracks already stopped */ }
+      try { await context?.close(); } catch { /* preserve initialization error */ }
+      throw error;
+    } finally {
+      this.starting = false;
+    }
   }
 
   async stop(): Promise<{ blob: Blob; stats: MeasuredAudioStats }> {
