@@ -198,7 +198,7 @@ async function readAtlasMembership() {
     ? membership.organizations[0]
     : membership.organizations;
 
-  return { membership, relatedOrganization };
+  return { data, membership, relatedOrganization };
 }
 
 // A read-only scope check must not publish a shell event during a snapshot read.
@@ -215,7 +215,7 @@ export async function readActiveAtlasScope() {
 }
 
 export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
-  const { membership, relatedOrganization } = await readAtlasMembership();
+  const { data, membership, relatedOrganization } = await readAtlasMembership();
   if (relatedOrganization?.id) {
     setCachedAtlasShellOrganization({
       id: String(membership.org_id),
@@ -226,7 +226,7 @@ export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
     });
   }
 
-  return { id: String(membership.org_id), role: String(membership.role || 'member') };
+  return { id: String(data[0].org_id), role: String(data[0].role || 'member') };
 }
 
 export async function getAccountingInsight(forceRefresh = false): Promise<AccountingInsight> {
