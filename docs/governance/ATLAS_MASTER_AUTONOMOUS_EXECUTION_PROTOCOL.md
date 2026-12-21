@@ -177,3 +177,7 @@ Before generating images, audio, video, templates, or new software primitives, s
 ### Closure rule
 
 Use `[FIN DEL PROCESO CONFIRMADO]` and the approved archival sentence only when the scoped task actually passed all mandatory evidence gates. A branch or PR with pending CI, review, merge, deployment, or runtime checks remains **in progress**, not ✅.
+
+## 10. Universal closure record
+
+Use [ATLAS MASTER CLOSURE 777 v1.0.0](ATLAS_MASTER_CLOSURE_777.md) as the shared PR review and evidence checklist. It is subordinate to this protocol and does not authorize actions or replace existing Release Control gates.
