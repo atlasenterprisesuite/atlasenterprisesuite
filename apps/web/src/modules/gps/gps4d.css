@@ -368,3 +368,32 @@
   .gps4d-coverage-heading { flex-direction:column; }
   .gps4d-coverage-actions { grid-template-columns:1fr; }
 }
+
+/* Keep source attribution at the bottom and raster evidence at the top,
+   outside the navigation controls' reserved right-hand column. */
+.gps4d-layer-status.earth-raster-status {
+  top: 14px;
+  bottom: auto;
+  left: 14px;
+  max-width: min(520px, calc(100% - 86px));
+  opacity: 1;
+}
+@media (max-width: 640px) {
+  .gps4d-layer-status.earth-raster-status {
+    top: 10px;
+    left: 10px;
+    max-width: calc(100% - 64px);
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Synthetic GeoLab never shows personal map markers or navigation overlays. */
+.gps4d-simulation .gps4d-layout { grid-template-columns:minmax(0,1fr); }
+.gps4d-simulation .maplibregl-marker, .gps4d-simulation .maplibregl-popup { display:none !important; }
+.gps4d-simulation .gps4d-arrival { display:none; }
+.gps4d-geolab { display:grid; gap:10px; min-width:0; }
+.gps4d-geolab h2, .gps4d-geolab p { margin:0; }
+.gps4d-geolab label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.gps4d-geolab select, .gps4d-geolab button { min-height:44px; max-width:100%; }
+.gps4d-geolab table { width:100%; border-collapse:collapse; text-align:left; }
+.gps4d-geolab th, .gps4d-geolab td { padding:8px; border-bottom:1px solid currentColor; }
