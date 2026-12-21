@@ -296,8 +296,9 @@ export async function submitImageEdit(source: File, request: ImageEditRequest) {
   });
 }
 
-export async function listCreatorProductions() {
-  const data = await creatorRequest<{ ok: true; productions: unknown[] }>('productions');
+export async function listCreatorProductions(signal?: AbortSignal) {
+  const data = await creatorRequest<{ ok: true; productions: unknown[] }>('productions', {}, { signal });
+  if (!data?.ok || !Array.isArray(data.productions)) throw new Error('invalid_productions');
   return data.productions.map(summaryFromWire);
 }
 
@@ -369,10 +370,11 @@ export async function saveCreativePlan(plan: CreativePlan, expectedVersion: numb
   return creativePlanFromWire(data.creative_plan);
 }
 
-export async function listCreatorAssets(productionId?: string) {
+export async function listCreatorAssets(productionId?: string, signal?: AbortSignal) {
   const data = await creatorRequest<{ ok: true; assets: unknown[] }>('assets', {
     production_id: productionId
-  });
+  }, { signal });
+  if (!data?.ok || !Array.isArray(data.assets)) throw new Error('invalid_assets');
   return data.assets.map(assetFromWire);
 }
 

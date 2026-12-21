@@ -1,3 +1,5 @@
+import { recoverLibrary } from '../../lib/creatorLibraryRecovery';
+import { ATLAS_SESSION_EVENT, getAtlasAccessToken, getCachedAtlasShellOrganization } from '../../lib/atlasSession';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { CreatorAsset, ProductionSummary } from '../../../../../packages/creator/types';
@@ -314,27 +316,49 @@ export function CreatorLibrary() {
   const [query, setQuery] = useState('');
   const [productions, setProductions] = useState<ProductionSummary[]>([]);
   const [assets, setAssets] = useState<CreatorAsset[]>([]);
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [error, setError] = useState('');
+  const [state, setState] = useState<'loading' | 'recovering' | 'ready' | 'error'>('loading');
+  const [revision, reload] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([listCreatorProductions(), listCreatorAssets()])
-      .then(([productionRows, assetRows]) => {
-        if (!active) return;
-        setProductions(productionRows);
-        setAssets(assetRows);
-        setState('ready');
-      })
-      .catch(value => {
-        if (!active) return;
-        setProductions([]);
-        setAssets([]);
-        setState('error');
-        setError(value instanceof Error ? value.message : 'library_failed');
-      });
-    return () => { active = false; };
-  }, []);
+    const controller = new AbortController();
+    const token = getAtlasAccessToken();
+    const organization = getCachedAtlasShellOrganization();
+    const current = () => Boolean(token) && token === getAtlasAccessToken()
+      && organization === getCachedAtlasShellOrganization() && organization?.active !== false;
+
+    function invalidate() {
+      if (current()) return;
+      controller.abort();
+      setQuery('');
+      setProductions([]);
+      setAssets([]);
+      setState('error');
+    }
+
+    window.addEventListener(ATLAS_SESSION_EVENT, invalidate);
+    window.addEventListener('storage', invalidate);
+    setState('loading');
+    recoverLibrary(listCreatorProductions, signal => listCreatorAssets(undefined, signal), {
+      signal: controller.signal, current,
+      onRetry: () => setState('recovering')
+    }).then(([productionRows, assetRows]) => {
+      if (controller.signal.aborted) return;
+      if (!current()) return invalidate();
+      setProductions(productionRows);
+      setAssets(assetRows);
+      setState('ready');
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setProductions([]);
+      setAssets([]);
+      setState('error');
+    });
+    return () => {
+      controller.abort();
+      window.removeEventListener(ATLAS_SESSION_EVENT, invalidate);
+      window.removeEventListener('storage', invalidate);
+    };
+  }, [revision]);
 
   const normalized = query.trim().toLowerCase();
   const filteredProductions = useMemo(() => productions.filter(production => !normalized || [production.title, production.brief, production.status].some(value => String(value).toLowerCase().includes(normalized))), [productions, normalized]);
@@ -345,7 +369,8 @@ export function CreatorLibrary() {
     <header className="creator-hero compact"><div><p className="eyebrow">Projects & assets</p><h1>Creator Library</h1><p>Searchable organization media with provenance, versions and permission-aware visibility.</p></div></header>
     <label className="creator-search"><span>Search library</span><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search projects and assets" /></label>
     {state === 'loading' && <div className="creator-empty" role="status"><strong>Loading Creator Library…</strong><span>Reading authorized organization productions and assets.</span></div>}
-    {state === 'error' && <div className="creator-empty" role="status"><strong>Library unavailable</strong><span>{error}</span></div>}
+    {state === 'recovering' && <div className="creator-empty" role="status">Connection interrupted. Retrying the affected library request once…</div>}
+    {state === 'error' && <div className="creator-empty"><p role="alert">Library unavailable. Check your connection and active organization.</p><button type="button" onClick={() => reload(value => value + 1)}>Reload library</button></div>}
     {state === 'ready' && filteredProductions.length === 0 && filteredAssets.length === 0 && <div className="creator-empty"><strong>0 results</strong><span>No authorized Creator productions or assets match this organization/search.</span></div>}
     {state === 'ready' && (filteredProductions.length > 0 || filteredAssets.length > 0) && <div className="creator-library-grid">
       {filteredProductions.map(production => <article className="creator-library-card" key={`production-${production.id}`}>
@@ -383,4 +408,3 @@ export function CreatorProviders() {
     <div className="creator-privacy"><strong>Truthful readiness</strong><p>Local, self-hosted and external engines are shown ready only after their real readiness checks succeed.</p></div>
   </section>;
 }
-
