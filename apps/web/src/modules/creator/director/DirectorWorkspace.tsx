@@ -1,3 +1,5 @@
+import { ATLAS_SESSION_EVENT } from '../../../lib/atlasSession';
+import { PlaybackDirector } from './PlaybackDirector';
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { createEmptyProductionSpec } from '../../../../../../packages/creator/defaults';
@@ -187,6 +189,7 @@ export function DirectorWorkspace() {
   return <section className="creator-page director-page">
     <nav className="creator-breadcrumb" aria-label="Breadcrumb"><Link to="/studio">ATLAS Studio</Link><span>/</span><span>Video Lab</span><span>/</span><span>Director</span></nav>
     <header className="director-header"><div><p className="eyebrow">Video Lab</p><h1>ATLAS Director</h1><p>Convert a creative brief into a governed production specification, then render internally without external generation fees when ATLAS Native is verified ready. Local compute and storage may have costs.</p></div><div className="director-header-actions"><span className={`director-readiness ${readinessState}`} role="status">{providerSummary}</span><button className="director-action" type="button" onClick={saveDraft} disabled={!canWrite || saving}>Save draft</button></div></header>
+    <PlaybackDirector sessionEvent={ATLAS_SESSION_EVENT} />
     <LocalDirectorCommands spec={state.spec} canWrite={canWrite && !saving && !submitting && !nativeSubmitting} dispatch={dispatch} />
     <div className="director-shell">
       <nav className="director-step-rail" aria-label="Production steps"><div className="director-steps">{DIRECTOR_STEPS.map((step, index) => <button key={step} type="button" className={`director-step-button ${index === activeStep ? 'active' : ''}`} aria-current={index === activeStep ? 'step' : undefined} onClick={() => setActiveStep(index)}><span>{String(index + 1).padStart(2, '0')}</span>{step}</button>)}</div></nav>
