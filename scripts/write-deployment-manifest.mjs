@@ -4,6 +4,17 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function resolveCommitSha(env = process.env, gitResolver = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })) {
+  if (env.ATLAS_SOURCE_SHA !== undefined) {
+    const expected = env.ATLAS_SOURCE_SHA;
+    if (typeof expected !== 'string' || !/^[a-f0-9]{40}$/.test(expected)) {
+      throw new Error('ATLAS expected source SHA is invalid');
+    }
+    let actual;
+    try { actual = String(gitResolver() || '').trim(); }
+    catch { throw new Error('ATLAS source checkout could not be verified'); }
+    if (actual !== expected) throw new Error('ATLAS expected source SHA does not match checked-out source');
+    return actual;
+  }
   const value = env.GITHUB_SHA || env.CF_PAGES_COMMIT_SHA || gitResolver();
   const sha = String(value || '').trim();
   if (!sha) throw new Error('ATLAS deployment manifest requires a commit SHA');
