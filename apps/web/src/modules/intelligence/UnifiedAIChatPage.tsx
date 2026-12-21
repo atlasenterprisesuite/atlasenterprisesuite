@@ -16,6 +16,7 @@ import {
   type AssistantStatusResponse,
   type AssistantStoredMessage
 } from '../../assistant/client';
+import { repairTextEncoding } from '../../assistant/textEncoding';
 import './UnifiedAIChat.css';
 
 type DisplayMessage = {
@@ -137,6 +138,23 @@ function providerStateLabel(state: string) {
   return state.replaceAll('-', ' ').replaceAll('_', ' ');
 }
 
+function MessageEncodingView({ message }: { message: DisplayMessage }) {
+  const [repairedSource, setRepairedSource] = useState<string | null>(null);
+  const repairedText = useMemo(() => repairTextEncoding(message.text), [message.text]);
+  const canRepair = repairedText !== message.text;
+  const showingRepair = canRepair && repairedSource === message.text;
+  return (
+    <>
+      <div className="atlas-ai-message-text">{showingRepair ? repairedText : message.text}</div>
+      {canRepair ? (
+        <button className="atlas-ai-encoding-repair" type="button" onClick={() => setRepairedSource(showingRepair ? null : message.text)}>
+          {showingRepair ? 'Show original characters' : 'Repair characters (preview)'}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function UnifiedAIChatPage() {
   const [status, setStatus] = useState<AssistantStatusResponse | null>(null);
   const [conversations, setConversations] = useState<AssistantConversation[]>([]);
@@ -146,6 +164,7 @@ export function UnifiedAIChatPage() {
   const [profile, setProfile] = useState<AssistantProfile>('balanced');
   const [responsePreferences, setResponsePreferences] = useState<AssistantResponsePreferences>({ language: 'auto', tone: 'neutral', detail: 'balanced' });
   const [prompt, setPrompt] = useState('');
+  const repairedPrompt = useMemo(() => repairTextEncoding(prompt), [prompt]);
   const [historyQuery, setHistoryQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadingConversation, setLoadingConversation] = useState(false);
@@ -925,7 +944,7 @@ export function UnifiedAIChatPage() {
           {statusOpen ? (
             <aside id="atlas-ai-status-panel" className="atlas-ai-status-panel" aria-label="ATLAS AI status">
               <div className="atlas-ai-status-panel-head">
-                <div>
+                <div className="atlas-ai-status-panel-title">
                   <strong>AI controls</strong>
                   <span>Provider routing and governance</span>
                 </div>
@@ -1051,7 +1070,7 @@ export function UnifiedAIChatPage() {
                   </div>
                 ) : null}
                 <div className="atlas-ai-message-content">
-                  <div className="atlas-ai-message-text">{message.text}</div>
+                  <MessageEncodingView message={message} />
                   {message.meta ? <span className="atlas-ai-message-meta">{message.meta}</span> : null}
                 </div>
               </article>
@@ -1290,6 +1309,15 @@ export function UnifiedAIChatPage() {
                 disabled={busy || conversationActive}
                 rows={1}
               />
+
+              {repairedPrompt !== prompt ? (
+                <button
+                  className="atlas-ai-encoding-repair atlas-ai-draft-repair"
+                  type="button"
+                  disabled={busy || conversationActive}
+                  onClick={() => { setPrompt(repairedPrompt); promptRef.current?.focus(); }}
+                >Repair characters in draft</button>
+              ) : null}
 
               <div className="atlas-ai-composer-actions">
                 <div className="atlas-ai-tools-wrap">
