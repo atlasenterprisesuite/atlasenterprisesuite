@@ -38,10 +38,15 @@ export function MissionControl() {
     setOffset({x:Math.max(-limit,Math.min(limit,x)),y:Math.max(-32,Math.min(32,y))});
   }
   useEffect(() => {
-    const observer = new ResizeObserver(() => {
+    const center = () => {
       drag.current = null;
       setOffset({x:0,y:0});
-    });
+    };
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', center);
+      return () => window.removeEventListener('resize', center);
+    }
+    const observer = new ResizeObserver(center);
     if (stage.current) observer.observe(stage.current);
     return () => observer.disconnect();
   }, []);
