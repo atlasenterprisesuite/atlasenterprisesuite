@@ -8,7 +8,17 @@ ATLAS parent commit: 2dec250d21fc7b9f24384cf6814eecffcfda25d8 (draft PR #1190). 
 ## Scope
 One panel inside the authenticated executive dashboard. It reuses atlasSession, analytics.read and execution.read checks, the existing atlas-execution get_state read operation and existing Knowledge Atlas memory-stats read operation. Task/evidence scope and permissions are checked before and after reading; snapshots expire after 60s and clear on session/storage/visibility changes. Evidence is displayed as recorded; no independent CI certification is inferred. Existing execution backend enforces organization and operation permission. There are no new backend resources, schema changes, dependencies, external provider probes or execution actions.
 
-AURA is represented as a coordination-layer link, not verified agent liveness; map nodes represent actual returned task modules, not agent identities. Windows are selectable and expandable, not native movable desktop windows. A user must supply a workflow ID they are authorized to read. No automatic discovery or polling. Missing memory or live CI evidence is never replaced with sample data.
+AURA is represented as a coordination-layer link, not verified agent liveness; map nodes represent actual returned task modules, not agent identities. The shared panel supports selection, expansion and bounded movement. A user must supply a workflow ID they are authorized to read. No automatic discovery or polling. Missing memory or live CI evidence is never replaced with sample data.
 
-## Verification
+## Initial verification
 Local Node 24: 13/13 focused tests with synthetic in-memory dependencies, exercising scope, deny, revocation, cancellation and recorded states. No authenticated live records were requested. Full checkout locally blocked by TLS trust error; no TLS bypass. Whole-repo typecheck, browser accessibility/layout testing, backend two-tenant RLS/revocation proof, authoritative agent roster/liveness and exact-SHA CI read integration are not certified yet. Production deployment and merge must remain blocked. The existing draft PR CI must be rerun for the new exact commit before any promotion.
+
+## Follow-up verification — 2026-12-21
+
+The parent 886ae5aa5f12a50c5e90816e74a5ad7ca4fe90b1 had 13 successful Actions workflows. Recheck the candidate separately.
+
+- The window moves within the layout using pointer capture or arrow keys. Home and Center reset it.
+- Opt-in organization agent snapshots use atlas-local-control agents.list and device.agent.read before and after reading. Only names, IDs, reported status and last-seen timestamps enter the projection. Online requires a nonfuture observation less than 60 seconds old at refresh. There is no continuous presence or workflow assignment claim.
+- The execution contract requires matching organization and tenant on workflow, tasks and evidence. Only a canonical repository commit URL in a ci record yields a displayed SHA. Evidence Bridge requires authenticated provenance and freshness. The current execution_evidence schema lacks that provenance. A recorded reference cannot establish a GitHub result.
+- Local Node 24 baseline 29 tests. Nine new negative/contract checks failed before implementation. Final 38/38 via node --test tests/node/{atlas-analytics-tenant-contract,atlas-dashboard-registry,mission-control}.test.mjs. Focused strict TypeScript and esbuild bundle passed using existing local dependencies, without a clean full checkout. A temporary jsdom harness exercised synthetic refresh, agents, CI, keyboard, pointer, center, expand, memory and session invalidation. Browser executable missing, layout unverified.
+- P0 remains open. The atlas-core branch list reported only main with MIGRATIONS_FAILED despite healthy project status. No production SQL executed. Native Auth, isolated two-tenant RLS, revocation, authenticated CI ingestion, browser E2E, complete build and production version checks still require evidence. No promotion.
