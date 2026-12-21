@@ -67,9 +67,9 @@ export function AutomotiveIntelligencePage() {
    <div className="automotive-panel">
     <div className="automotive-panel-heading"><span>01 / ENTRADA PRIVADA</span><h2 id="automotive-workspace-title">Fotografía de referencia</h2></div>
     <label className="automotive-upload" htmlFor="automotive-photo">
-     <span>Fotografía del vehículo</span>
-     <input id="automotive-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={onPhoto}/>
-     <small>JPG, PNG o WebP · máximo 5 MB · vista previa solo en este navegador</small>
+     <span id="automotive-photo-label">Fotografía del vehículo</span>
+     <input id="automotive-photo" type="file" accept="image/jpeg,image/png,image/webp" aria-labelledby="automotive-photo-label" aria-describedby="automotive-photo-help" onChange={onPhoto}/>
+     <small id="automotive-photo-help">JPG, PNG o WebP · máximo 5 MB · vista previa solo en este navegador</small>
     </label>
     <div className="automotive-preview">
       {preview?<img src={preview} alt="Vista previa de la fotografía seleccionada"/>:<div className="automotive-preview-empty"><span aria-hidden="true">◇</span><p>Selecciona una fotografía para visualizarla aquí.</p></div>}
