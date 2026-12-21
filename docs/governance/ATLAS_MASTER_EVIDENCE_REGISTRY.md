@@ -115,3 +115,7 @@ The registry extends Release Control; it does not replace:
 - ATLAS Manager readiness and production history.
 
 Deployment gates remain the execution authority. The Evidence Registry supplies durable provenance and precedence for the facts those gates consume or expose.
+
+## Universal closure record
+
+[ATLAS MASTER CLOSURE 777 v1.0.0](ATLAS_MASTER_CLOSURE_777.md) defines the review record linking gate results to existing registry references. It is not a new evidence store or an authorization to write evidence, and its checklist does not generate production badges.
