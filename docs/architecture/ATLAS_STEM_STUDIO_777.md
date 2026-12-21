@@ -50,3 +50,24 @@ python services/creator-native/stem_quality.py mix.wav reference-vocal.wav refer
 ```
 
 Independent original synthetic tone sources: reconstruction of known sources passes; copying the mixture into both stems fails; swapping both sources fails even with exact reconstruction. Silence and malformed/misaligned references fail. No real inference ran: Demucs, torch, torchaudio, ONNX runtime and approved checkpoint unavailable in environment. Original song not located in available saved files; no Suno credits used, no extraction from Spotify, no procurement. Evaluator is a required reference gate, not a substitute for actual neural inference or a lead/coros listening evaluation. For real songs without ground truth, a manual acoustic comparison and explicitly labeled model outputs remain indispensable. Keep library/player scope closed and no deployment.
+
+## Reference-conditioned inference — local alternative
+Parent e7dba34e95edce955056ae6472b12d624ad28840 was 11/11 exact-SHA CI successful and draft. The optional NumPy runtime is available locally (2.3.5); Demucs/Torch/approved weights still absent. Added reference_separator.py within the existing Creator Native directory. No packages installed, no external model, network, cloud, Spotify or Suno calls, no new service or route.
+
+Unlike the earlier fixture adapter, this performs actual inference: learn labelled nonnegative spectral prototypes from independently supplied isolated reference samples; solve activations for a new mix with a fixed dictionary and apply complementary spectral masks. Reconstruct and PCM-quantize the vocal estimate and exact residual; reject overflow. This is supervised reference-conditioned approximation, not general semantic or neural vocal extraction. Original implementation uses NumPy only, not copied model code. Method background: https://www.jjburred.com/research/pdf/Jaureguiberry_icassp2011.pdf (spectral dictionaries for supervised separation); our solver is a simpler fixed-prototype magnitude fit, not that paper's adaptive method.
+
+Operator CLI (only with rights to all three files):
+```shell
+python services/creator-native/reference_separator.py mixed.wav isolated-vocal-reference.wav isolated-accompaniment-reference.wav output-folder --authorized-audio
+```
+Inputs stereo PCM16 44.1 kHz; references independently supplied, 10s max each; mix 30s max. Output two WAVs and unreviewed evidence JSON with training/source/output SHA-256 and model fingerprint; no implicit model download. Output names indicate requested roles, not certified source labels. The existing native DJ/Stem Studio may preview these authorized local WAVs. No automatic neural button or production support is claimed.
+
+Tests local: 24/24 Python (17 existing + 7 new). Optional NumPy inference tests skip with explicit reason when NumPy is unavailable; the standard-library gates run independently. TDD red shown before implementation. Held-out one-second stereo mixture with both sources centered and overlapping frequency content (separate 0.6s synthetic training examples, different phases/envelopes) ran actual spectral inference and independent quality evaluation:
+- vocal-like harmonic source SI-SDR improvement +13.3097737695 dB, accompaniment +13.1860465449 dB
+- exact additive PCM reconstruction (reported floor -100 dB)
+- model SHA-256 ffd886a0d137baa2a40834fb75621b1a0d7d34e03c1f4140e9e1e3d5de810c12
+- vocals.wav b5cc4f201f449067e72cecafc9b4b191b5c67b9018617e48d85102a0cc8c361e
+- no_vocals.wav f1554c98b1aa91c2e6ff51ed1f19ded4abe0a240ec3f49dddd212b722aa2984e
+Wrong reference labels fail independent quality gate. Repeated outputs deterministic in tested local runtime. No actual singing or song processed, no generalization established. Hashes describe a single local run; floating point results may differ on other platforms. Initial quality thresholds unchanged.
+
+P0: real-recording inference and manual review, general neural model/runtime with approved weights, lead-vs-backing discrimination and full-song support, device E2E, exact-SHA CI. No library/player work or deployment until separation acceptance met.
