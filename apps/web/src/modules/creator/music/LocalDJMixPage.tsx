@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CAMELOT_KEYS, normalizeBpm, reorderMixTracks, transitionCompatibility, type MixTrackMetadata } from '../../../../../../packages/creator/audio/mix';
 import { analyzeLocalAudioFile, type LocalAudioDNA } from '../../../../../../packages/creator/audio/local_analysis';
+import { NeuroacousticSoundLab } from './NeuroacousticSoundLab';
+import { StepSequencer } from './StepSequencer';
+import { StemStudio } from './StemStudio';
+import { MusicChatHistoryPanel } from './MusicChatHistoryPanel';
 import './local-dj-mix.css';
 
 type LocalTrack = MixTrackMetadata & { file: File; url: string; audioDNA: LocalAudioDNA | null };
@@ -9,6 +13,8 @@ type PlayState = 'idle' | 'playing' | 'blocked';
 
 export class LocalCrossfadeSession {
   private active = false;
+  private generation = 0;
+  private pending: HTMLAudioElement | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private current: HTMLAudioElement | null = null;
   private incoming: HTMLAudioElement | null = null;
@@ -26,17 +32,18 @@ export class LocalCrossfadeSession {
     this.stop();
     if (!this.tracks.length) return;
     this.active = true;
+    const generation = this.generation;
     const initial = new Audio(this.tracks[0].url);
     initial.preload = 'auto';
     this.current = initial;
     try {
       await initial.play();
-      if (!this.active) { initial.pause(); return; }
+      if (!this.active || generation !== this.generation) { initial.pause(); return; }
       this.report(0, 'playing', 'Playing from local files. Audio stays in this browser.');
       this.tickTimer = setInterval(() => this.tick(), 100);
     } catch {
       // A user-initiated stop can reject an outstanding play() promise.
-      if (!this.active) return;
+      if (!this.active || generation !== this.generation) return;
       this.stop();
       this.report(0, 'blocked', 'Browser could not play this file. Try a supported audio format.');
     }
@@ -45,14 +52,16 @@ export class LocalCrossfadeSession {
   async next() {
     if (!this.active || this.incoming || this.starting || this.index >= this.tracks.length - 1) return;
     this.starting = true;
+    const generation = this.generation;
     const target = new Audio(this.tracks[this.index + 1].url);
+    this.pending = target;
     target.preload = 'auto';
     // Fading from silence after the previous track ended is not a valid crossfade.
     const sourceEnded = Boolean(this.current?.ended);
     target.volume = sourceEnded ? 1 : 0;
     try {
       await target.play();
-      if (!this.active) { target.pause(); return; }
+      if (!this.active || generation !== this.generation) { target.pause(); return; }
       if (sourceEnded || this.current?.ended) {
         target.volume = 1;
         this.current?.pause();
@@ -66,12 +75,16 @@ export class LocalCrossfadeSession {
       this.report(this.index, 'playing', 'Crossfading between local tracks.');
     } catch {
       target.pause();
-      if (this.active) {
+      if (this.active && generation === this.generation) {
+        const failedIndex = this.index;
         this.stop();
-        this.report(this.index, 'blocked', 'Next track could not play. Mix stopped without skipping tracks.');
+        this.report(failedIndex, 'blocked', 'Next track could not play. Mix stopped without skipping tracks.');
       }
     } finally {
-      this.starting = false;
+      if (generation === this.generation) {
+        this.pending = null;
+        this.starting = false;
+      }
     }
   }
 
@@ -93,8 +106,9 @@ export class LocalCrossfadeSession {
       return;
     }
     if (this.index === this.tracks.length - 1 && this.current.ended) {
+      const lastIndex = this.index;
       this.stop();
-      this.report(this.index, 'idle', 'Local mix finished.');
+      this.report(lastIndex, 'idle', 'Local mix finished.');
       return;
     }
     if (this.index < this.tracks.length - 1 &&
@@ -106,6 +120,9 @@ export class LocalCrossfadeSession {
 
   stop() {
     this.active = false;
+    this.generation += 1;
+    this.pending?.pause();
+    this.pending = null;
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.tickTimer = null;
     this.current?.pause();
@@ -118,6 +135,7 @@ export class LocalCrossfadeSession {
 }
 
 export function LocalDJMixPage() {
+  const [mode, setMode] = useState<'dj' | 'sequence' | 'stems'>('dj');
   const [tracks, setTracks] = useState<LocalTrack[]>([]);
   const [fadeSeconds, setFadeSeconds] = useState(6);
   const [status, setStatus] = useState<PlayState>('idle');
@@ -265,6 +283,12 @@ export function LocalDJMixPage() {
       <p>Mix tracks from your own device. Equal-power crossfades and bounded Audio DNA estimates run locally; no Spotify audio is accessed, uploaded or copied.</p>
       <span className="atlas-dj-chip">Browser-local · No provider required</span>
     </header>
+    <div className="atlas-dj-buttons" aria-label="Music studio mode">
+      <button type="button" aria-pressed={mode === 'dj'} onClick={() => { if (mode === 'dj') return; halt(); setMode('dj'); }}>Local DJ &amp; Sound Lab</button>
+      <button type="button" aria-pressed={mode === 'sequence'} onClick={() => { if (analyzingId) cancelAnalysis(); halt(); setMode('sequence'); }}>Remix Studio</button>
+      <button type="button" aria-pressed={mode === 'stems'} onClick={() => { if (analyzingId) cancelAnalysis(); halt(); setMode('stems'); }}>Stem Studio</button>
+    </div>
+    {mode === 'stems' ? <StemStudio /> : mode === 'sequence' ? <StepSequencer /> : <>
     <div className="atlas-dj-panel">
       <label className="atlas-dj-upload">
         <span>Add audio files (up to 24, 100 MB each)</span>
@@ -314,6 +338,10 @@ export function LocalDJMixPage() {
         })}
       </ol>}
     </div>
-    <p className="atlas-dj-disclaimer">Private, temporary playback and estimated signal analysis. Files never leave this page. Audio DNA decodes at most 30 MB per file and inspects at most the first 90 seconds, using a heuristic that can return unknown or incorrect BPM/key. Waveform bars show relative RMS amplitude of the analyzed portion only; signal scores are not calibrated probabilities. No audio export, recording, cloud persistence, license validation, guaranteed beat detection, beat synchronization or mastering is claimed. Do not use copyrighted files for public or commercial distribution without appropriate rights.</p>
+    <NeuroacousticSoundLab />
+    </>}
+    <MusicChatHistoryPanel />
+    <p className="atlas-dj-disclaimer">Private, temporary playback and estimated signal analysis. Files never leave this page. Audio DNA decodes at most 30 MB per file and inspects at most the first 90 seconds, using a heuristic that can return unknown or incorrect BPM/key. Waveform bars show relative RMS amplitude of the analyzed portion only; signal scores are not calibrated probabilities. Local WAV/MIDI exports are limited to Remix Studio and Stem Studio. For the DJ mixer, no audio export, recording, cloud persistence, license validation, guaranteed beat detection, beat synchronization or mastering is claimed. Do not use copyrighted files for public or commercial distribution without appropriate rights.</p>
   </section>;
 }
+
