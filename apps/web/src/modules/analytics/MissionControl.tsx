@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ATLAS_SESSION_EVENT, atlasAuthorizedJson, getActiveAtlasOrganization, getAtlasAccessToken, getCachedAtlasShellOrganization } from '../../lib/atlasSession';
+import { ATLAS_SESSION_EVENT, atlasAuthorizedJson, getAtlasAccessToken, readActiveAtlasScope } from '../../lib/atlasSession';
 import { loadMissionControl, type MissionSnapshot } from './missionControlProjection';
 import { bridgeExecutionEvidence } from '../../../../../packages/execution/src/evidence-bridge';
 import './missionControl.css';
@@ -11,11 +11,7 @@ const dependencies = {
     return true;
   },
   session: getAtlasAccessToken,
-  scope: async () => {
-    const organization = await getActiveAtlasOrganization();
-    const cached = getCachedAtlasShellOrganization();
-    return { organizationId: organization.id, active: cached?.id === organization.id && cached.active === true };
-  },
+  scope: () => readActiveAtlasScope(),
   authorizedJson: (path: string, init: RequestInit) => atlasAuthorizedJson<unknown>(path, init)
 };
 

@@ -24,3 +24,9 @@ The parent 886ae5aa5f12a50c5e90816e74a5ad7ca4fe90b1 had 13 successful Actions wo
 - P0 remains open. The atlas-core branch list reported only main with MIGRATIONS_FAILED despite healthy project status. No production SQL executed. Native Auth, isolated two-tenant RLS, revocation, authenticated CI ingestion, browser E2E, complete build and production version checks still require evidence. No promotion.
 
 Consensus CI job 156606975312 on c8cd11d failed in analytics-dashboard-perspectives because jsdom lacked ResizeObserver. Reproduced locally without a polyfill. The fallback now centers on window resize and removes the listener on unmount. The same DOM harness then passed without ResizeObserver, along with strict focused TypeScript and 38 Node tests. The failed commit cannot certify the fix.
+
+## Browser gate and initial membership read
+
+On ce216ab, an empty shell cache caused the first organization lookup to dispatch a session event during Mission Control refresh. A synthetic local check observed one invalidation before the fix and zero after it. The shell API still emits its change event. Mission Control now reads active membership without populating the shell cache and denies mismatched cached scope.
+
+The existing accessibility workflow runs scripts/verify-mission-control-browser.mjs against its loopback build preview. The script blocks remote requests and uses synthetic responses for membership, permission, tasks, agents, memory and CI references. It checks 320, 768 and 1366 px, anonymous denial, first load, pointer and keyboard movement, permission loss and session invalidation. Require three Chrome PASS lines on the matching run. This test cannot certify live Auth, RLS, deployment or continuous agent presence.

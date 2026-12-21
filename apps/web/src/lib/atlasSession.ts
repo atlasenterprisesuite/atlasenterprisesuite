@@ -186,9 +186,9 @@ export async function atlasAuthorizedJson<T>(path: string, init: RequestInit = {
   return parseResponse(response) as Promise<T>;
 }
 
-export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
+async function readAtlasMembership() {
   const response = await authorizedAtlasFetch('/rest/v1/organization_members?select=org_id,role,status,organizations!organization_members_org_id_fkey(id,name,legal_name,active)&status=eq.active&limit=1', {
-    method: 'GET'
+    method: 'GET', cache: 'no-store'
   });
   const data = await parseResponse(response);
   if (!Array.isArray(data) || !data[0]?.org_id) throw new Error('no_active_organization');
@@ -198,6 +198,24 @@ export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
     ? membership.organizations[0]
     : membership.organizations;
 
+  return { membership, relatedOrganization };
+}
+
+// A read-only scope check must not publish a shell event during a snapshot read.
+export async function readActiveAtlasScope() {
+  const { membership, relatedOrganization } = await readAtlasMembership();
+  const cached = getCachedAtlasShellOrganization();
+  const id = membership.org_id;
+  if (typeof id !== 'string' || membership.status !== 'active' ||
+      relatedOrganization?.id !== id || relatedOrganization.active !== true ||
+      (cached && (cached.id !== id || !cached.active))) {
+    throw new Error('active_organization_required');
+  }
+  return { organizationId: id, active: true };
+}
+
+export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
+  const { membership, relatedOrganization } = await readAtlasMembership();
   if (relatedOrganization?.id) {
     setCachedAtlasShellOrganization({
       id: String(membership.org_id),
@@ -208,7 +226,7 @@ export async function getActiveAtlasOrganization(): Promise<AtlasOrganization> {
     });
   }
 
-  return { id: String(data[0].org_id), role: String(data[0].role || 'member') };
+  return { id: String(membership.org_id), role: String(membership.role || 'member') };
 }
 
 export async function getAccountingInsight(forceRefresh = false): Promise<AccountingInsight> {
