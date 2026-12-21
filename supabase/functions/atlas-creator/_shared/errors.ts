@@ -14,7 +14,7 @@ export function creatorError(code: string, status = 400, details: Record<string,
   return Object.assign(new Error(code), { code, status, ...details });
 }
 
-export function corsHeaders(origin: string | null) {
+export function corsHeaders(origin: string | null): Record<string, string> {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return {};
   return {
     'access-control-allow-origin': origin,

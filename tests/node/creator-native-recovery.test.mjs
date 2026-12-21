@@ -7,6 +7,9 @@ import { runInNewContext } from 'node:vm';
 // Run the actual edge handler with synthetic dependencies. No network or filesystem in the handler.
 const source = readFileSync(new URL('../../supabase/functions/atlas-creator-native/index.ts', import.meta.url), 'utf8');
 const script = stripTypeScriptTypes(source).replace(/^import .*;$/gm, '');
+const shared = readFileSync(new URL('../../supabase/functions/atlas-creator/_shared/errors.ts', import.meta.url), 'utf8');
+const { optionsResponse, withCors } = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(shared)));
+
 function fixture(statuses, allowed = true, renderStatus = 200) {
   const calls = [], writes = [];
   let handler;
@@ -24,7 +27,7 @@ function fixture(statuses, allowed = true, renderStatus = 200) {
     }
   };
   runInNewContext(script, {
-    URL, Response, AbortSignal, TypeError,
+    URL, Response, AbortSignal, TypeError, optionsResponse, withCors,
     setTimeout: fn => queueMicrotask(fn),
     Deno: {env:{get: () => 'https://synthetic.invalid'}, serve: fn => { handler = fn; }},
     resolveCreatorContext: () => ({orgId:'org', userId:'u'}),
@@ -47,7 +50,7 @@ function fixture(statuses, allowed = true, renderStatus = 200) {
       return new Response('synthetic',{status});
     }
   });
-  return {calls,writes,run: () => handler(new Request('https://atlas.invalid/?api=generate',{
+  return {calls,writes,handler,run: () => handler(new Request('https://atlas.invalid/?api=generate',{
     method:'POST',body:JSON.stringify({production_id:'p',expected_version:1})
   }))};
 }
@@ -85,4 +88,21 @@ test('ambiguous generation failure is never resubmitted', async () => {
   assert.equal((await f.run()).status,502);
   assert.deepEqual(f.calls,['GET /health','POST /generate']);
   assert.deepEqual(f.writes,['creator_generation_jobs']);
+});
+test('native preflight uses the existing Creator origin list without invoking the renderer', async () => {
+  const f = fixture([]);
+  for (const origin of ['https://atlasenterprisesuite.com','https://other.invalid']) {
+    const result = await f.handler(new Request('https://atlas.invalid/?api=generate',{method:'OPTIONS',headers:{origin}}));
+    assert.equal(result.status,204);
+    assert.equal(result.headers.get('access-control-allow-origin'),origin.endsWith('.invalid') ? null : origin);
+  }
+  assert.deepEqual(f.calls,[]);
+});
+test('allowed browser can read an authorization failure without rendering', async () => {
+  const f = fixture([],false);
+  const origin = 'https://www.atlasenterprisesuite.com';
+  const result = await f.handler(new Request('https://atlas.invalid/?api=readiness',{headers:{origin}}));
+  assert.equal(result.status,403);
+  assert.equal(result.headers.get('access-control-allow-origin'),origin);
+  assert.deepEqual(f.calls,[]);
 });

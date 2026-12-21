@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.95.0';
 import { creatorPermissionsForRole } from '../../../../packages/creator/permissions.ts';
 import type { CreatorPermission } from '../../../../packages/creator/types.ts';
 import { creatorError } from './errors.ts';
@@ -11,7 +11,7 @@ function isUuid(value: string) {
 }
 
 export type CreatorContext = {
-  sb: ReturnType<typeof createClient>;
+  sb: SupabaseClient;
   userId: string;
   orgId: string;
   role: string;

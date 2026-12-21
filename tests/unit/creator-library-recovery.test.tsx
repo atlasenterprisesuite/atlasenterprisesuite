@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi, afterEach } from 'vitest';
+import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -32,7 +33,7 @@ it('restores only failed assets and clears the library on sign-out', async () =>
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<MemoryRouter><CreatorLibrary /></MemoryRouter>));
+    await act(async () => root.render(React.createElement(MemoryRouter, null, React.createElement(CreatorLibrary))));
     expect(host.textContent).toContain('Retrying');
     expect(host.textContent).not.toContain('Test film');
     await act(async () => { await vi.advanceTimersByTimeAsync(900); });
