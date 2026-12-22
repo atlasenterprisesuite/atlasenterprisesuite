@@ -1,3 +1,4 @@
+import { PUBLIC_SOURCES, preparePublicRecord, fingerprintPublicReference, publicRecordDraft, comparePublicRecords, type PublicSource } from './publicIntelligence';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   approveAtlasMemory,
@@ -138,6 +139,65 @@ function LibraryRegistryPanel({ moduleScope = '' }: { moduleScope?: string }) {
       {hasMore ? <div className="work-actions"><button className="execution-action" type="button" onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Load more assets'}</button></div> : null}
     </> : null}
   </section>;
+}
+
+function PublicIntelligencePanel({ canSave, onSaved }: { canSave: boolean; onSaved: () => void }) {
+  const [source, setSource] = useState<PublicSource>('congress');
+  const [identifier, setIdentifier] = useState('');
+  const [previous, setPrevious] = useState('');
+  const [reviewed, setReviewed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const observationDate = new Date().toISOString().slice(0, 10);
+  const candidate = useMemo(() => {
+    try { return preparePublicRecord(source, identifier, observationDate); }
+    catch { return null; }
+  }, [source, identifier, observationDate]);
+  const comparison = useMemo(() => {
+    if (!candidate || !previous) return null;
+    try { return comparePublicRecords(preparePublicRecord(source, previous, observationDate), candidate); }
+    catch { return null; }
+  }, [candidate, previous, source, observationDate]);
+
+  async function saveReference(event: FormEvent) {
+    event.preventDefault();
+    if (!candidate || !reviewed || !canSave || saving) return;
+    setSaving(true);
+    setMessage('');
+    try {
+      const draft = publicRecordDraft(candidate);
+      const metadataSha256 = await fingerprintPublicReference(candidate);
+      await createAtlasMemoryDraft({
+        ...draft,
+        content: JSON.stringify({ ...JSON.parse(draft.content), metadataSha256 }),
+      });
+      setReviewed(false);
+      setIdentifier('');
+      setPrevious('');
+      setMessage('Restricted reference draft saved. The source document remains unverified.');
+      onSaved();
+    } catch {
+      setMessage('Reference could not be saved. No verified state has been assigned.');
+    } finally { setSaving(false); }
+  }
+
+  return <form className="workspace-card page-stack" aria-label="Public intelligence references" onSubmit={event => void saveReference(event)}>
+    <h2>Public intelligence references</h2>
+    <p className="muted">Legislative, regulatory, aggregate economic and historical references. Metadata only: no external requests, document text, victim identifiers, or factual verification.</p>
+    <div className="work-config-grid">
+      <label><span>Official source</span><select disabled={saving} value={source} onChange={event => { setSource(event.target.value as PublicSource); setIdentifier(''); setPrevious(''); setReviewed(false); setMessage(''); }}>
+        {PUBLIC_SOURCES.map(item => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label><span>Public record ID</span><input disabled={saving} value={identifier} maxLength={80} placeholder={source === 'congress' ? '119/hr/4405' : source === 'federal-register' ? '2026-12345' : source === 'fred' ? 'GDP' : '123456'} onChange={event => { setIdentifier(event.target.value); setReviewed(false); setMessage(''); }} required /></label>
+      <label><span>Previous record ID (optional)</span><input disabled={saving} value={previous} maxLength={80} onChange={event => setPrevious(event.target.value)} /></label>
+    </div>
+    {candidate ? <p>Canonical reference: <a href={candidate.url} target="_blank" rel="noreferrer">{candidate.url}</a> · Unverified</p> : identifier ? <p role="status">Enter a valid official record identifier.</p> : null}
+    {comparison ? <p role="status">Reference comparison: {comparison.status}. {comparison.scenario}</p> : previous ? <p role="status">Previous identifier is invalid or current reference is missing.</p> : null}
+    <label><input type="checkbox" checked={reviewed} disabled={saving || !candidate} onChange={event => setReviewed(event.target.checked)} /> I reviewed this reference for privacy; it does not identify a victim or contain private information.</label>
+    <div className="work-actions"><button type="submit" className="execution-action" disabled={!candidate || !reviewed || !canSave || saving}>{saving ? 'Saving…' : 'Save restricted draft'}</button></div>
+    {!canSave ? <p className="muted">Owner or administrator draft access required for this intake.</p> : null}
+    {message ? <p role="status">{message}</p> : null}
+  </form>;
 }
 
 export function KnowledgeAtlasPage({
@@ -297,6 +357,7 @@ export function KnowledgeAtlasPage({
       </div>
 
       <LibraryRegistryPanel moduleScope={moduleScope} />
+      {!moduleScope ? <PublicIntelligencePanel canSave={canApprove} onSaved={refresh} /> : null}
 
       <section className="workspace-card" aria-label="Filter ATLAS Memory">
         <div className="toolbar">
@@ -379,3 +440,4 @@ export function KnowledgeAtlasPage({
     </section>
   );
 }
+
