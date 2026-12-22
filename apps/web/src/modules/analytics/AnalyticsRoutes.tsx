@@ -6,6 +6,8 @@ import {
   evaluateMetricReadiness,
   sourceById
 } from '../../../../../packages/analytics/src/index';
+import { AuthenticatedDashboardRegistry } from './AuthenticatedDashboardRegistry';
+import { MissionControl } from './MissionControl';
 import './analytics.css';
 
 const NAV = [
@@ -142,6 +144,7 @@ function DashboardWorkspace({ perspective }: { perspective: DashboardPerspective
         </div>
         <Link className="analytics-dashboard-gate" to="/analytics/sources">Review source gates</Link>
       </div>
+      {perspective.id === 'executive' ? <><AuthenticatedDashboardRegistry /><MissionControl /></> : null}
       <div className="analytics-dashboard-metrics" aria-label={`${perspective.label} metric definitions`}>
         {metrics.map((metric) => {
           const readiness = evaluateMetricReadiness(metric);
