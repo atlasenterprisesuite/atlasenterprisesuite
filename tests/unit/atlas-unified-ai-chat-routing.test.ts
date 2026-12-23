@@ -98,13 +98,14 @@ describe('ATLAS Unified AI routing', () => {
       .toThrowError(/capability_unavailable/);
   });
 
-  it('returns all verified compatible providers in stable council order', () => {
+  it('runs the first two ranked providers for council with the rest as fallback candidates', () => {
     const router = createIntelligenceRouter({
       providers: [provider('openai'), provider('bedrock'), provider('gemini'), provider('codex-sovereign')],
     });
     expect(router.route({ mode: 'council', intent: 'deep', capabilities_requested: ['reasoning'] })).toMatchObject({
       mode: 'council',
-      providers: ['openai', 'bedrock', 'gemini', 'codex-sovereign'],
+      providers: ['openai', 'bedrock'],
+      fallback_providers: ['gemini', 'codex-sovereign'],
       profile: 'deep',
       fallback_used: false,
     });
