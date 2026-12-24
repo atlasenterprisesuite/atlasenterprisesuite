@@ -23,12 +23,28 @@ function adminClient() {
   });
 }
 
-export async function listProductions(orgId: string) {
-  const { data, error } = await adminClient()
+export async function listProductions(orgId: string, options: { status?: string; limit?: number; offset?: number } = {}) {
+  let query = adminClient()
     .from('creator_productions')
     .select('id,organization_id,created_by,title,brief,status,duration_seconds,aspect_ratio,resolution_preference,audio_enabled,version,created_at,updated_at')
     .eq('organization_id', orgId)
     .order('updated_at', { ascending: false });
+  if (options.status) query = query.eq('status', options.status);
+  const limit = options.limit;
+  const offset = options.offset ?? 0;
+  if (limit !== undefined) query = query.range(offset, offset + limit - 1);
+  const { data, error } = await query;
+  if (error) throw creatorError('persistence_failed', 500);
+  return data || [];
+}
+
+export async function listGenerationJobs(orgId: string, productionId: string) {
+  const { data, error } = await adminClient()
+    .from('creator_generation_jobs')
+    .select('id,organization_id,production_id,requested_by,provider_id,provider_job_id,status,compiled_prompt,estimated_cost_json,actual_cost_json,error_code,error_message,created_at,updated_at')
+    .eq('organization_id', orgId)
+    .eq('production_id', productionId)
+    .order('created_at', { ascending: false });
   if (error) throw creatorError('persistence_failed', 500);
   return data || [];
 }
@@ -424,13 +440,14 @@ export async function listProviderReadiness(orgId: string): Promise<ProviderRead
   });
 }
 
-export async function listAssets(orgId: string, productionId?: string) {
+export async function listAssets(orgId: string, productionId?: string, mediaType?: string) {
   let query = adminClient()
     .from('creator_assets')
     .select('id,organization_id,production_id,generation_job_id,storage_path,media_type,provider_id,provider_asset_id,mime_type,width,height,duration_seconds,provenance_json,created_at,updated_at')
     .eq('organization_id', orgId)
     .order('created_at', { ascending: false });
   if (productionId) query = query.eq('production_id', productionId);
+  if (mediaType) query = query.eq('media_type', mediaType);
   const { data, error } = await query;
   if (error) throw creatorError('persistence_failed', 500);
   return data || [];
