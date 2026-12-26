@@ -121,6 +121,7 @@ export function AtlasPortalDeck({
                 type="button"
                 className="portal-destination"
                 data-status={destination.status}
+                aria-label={`${destination.label} ${destination.area} ${destination.statusLabel}`}
                 aria-pressed={selected?.id === destination.id}
                 disabled={!destination.navigable}
                 onClick={() => setSelectedId(destination.id)}
