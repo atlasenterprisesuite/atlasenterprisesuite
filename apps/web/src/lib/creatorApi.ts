@@ -296,8 +296,9 @@ export async function submitImageEdit(source: File, request: ImageEditRequest) {
   });
 }
 
-export async function listCreatorProductions() {
-  const data = await creatorRequest<{ ok: true; productions: unknown[] }>('productions');
+export async function listCreatorProductions(signal?: AbortSignal) {
+  const data = await creatorRequest<{ ok: true; productions: unknown[] }>('productions', {}, { signal });
+  if (!data?.ok || !Array.isArray(data.productions)) throw new Error('invalid_productions');
   return data.productions.map(summaryFromWire);
 }
 
@@ -369,10 +370,11 @@ export async function saveCreativePlan(plan: CreativePlan, expectedVersion: numb
   return creativePlanFromWire(data.creative_plan);
 }
 
-export async function listCreatorAssets(productionId?: string) {
+export async function listCreatorAssets(productionId?: string, signal?: AbortSignal) {
   const data = await creatorRequest<{ ok: true; assets: unknown[] }>('assets', {
     production_id: productionId
-  });
+  }, { signal });
+  if (!data?.ok || !Array.isArray(data.assets)) throw new Error('invalid_assets');
   return data.assets.map(assetFromWire);
 }
 
@@ -478,4 +480,31 @@ export async function getCreatorRecordingDownload(recordingId: string) {
     signed_url: string;
     expires_in: number;
   }>('recording-download', { recording_id: recordingId });
+}
+
+// Shared Suno reader. Credentials and account bindings remain on the Creator service.
+export type CreatorSunoStatus = { configured: boolean; clip_ids: string[]; generation_available: false };
+export type CreatorSunoMeter = { limits?: { per_day?: number; per_month?: number; per_lifetime?: number }; usage?: { daily?: number; monthly?: number; lifetime?: number } };
+export type CreatorSunoUsage = { plan_id: string; features: string[]; metered_features: Record<string, CreatorSunoMeter>; total_usage?: CreatorSunoMeter };
+export type CreatorSunoAudio = {
+  id: string; status: 'submitted' | 'queued' | 'streaming' | 'complete' | 'error';
+  title: string | null; created_at: string; song_url: string | null;
+};
+export type CreatorSunoAlignment = {
+  audio_id: string; status: 'processing' | 'complete' | 'unavailable';
+  words: { word: string; start_s: number; end_s: number; success: boolean; p_align: number }[];
+};
+export async function getCreatorSunoStatus(signal?: AbortSignal) {
+  return (await creatorRequest<{ok: true; data: CreatorSunoStatus}>('suno-status', {}, {signal})).data;
+}
+export async function getCreatorSunoUsage(signal?: AbortSignal) {
+  return (await creatorRequest<{ok: true; data: CreatorSunoUsage}>('suno-usage', {}, {signal})).data;
+}
+export async function getCreatorSunoAudio(clipId: string, signal?: AbortSignal) {
+  return (await creatorRequest<{ok: true; data: CreatorSunoAudio}>('suno-audio', {clip_id:clipId}, {signal})).data;
+}
+export async function requestCreatorSunoAlignment(clipId: string, signal?: AbortSignal) {
+  return (await creatorRequest<{ok: true; data: CreatorSunoAlignment}>('suno-alignment', {}, {
+    method: 'POST', signal, body: JSON.stringify({clip_id:clipId,consent:true})
+  })).data;
 }

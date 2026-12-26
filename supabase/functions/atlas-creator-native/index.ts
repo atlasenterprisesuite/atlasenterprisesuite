@@ -3,10 +3,10 @@ import { requireCreatorPermission } from '../../../packages/creator/permissions.
 import type { ProductionSpec } from '../../../packages/creator/types.ts';
 import { validateProductionSpec } from '../../../packages/creator/validator.ts';
 import { resolveCreatorContext } from '../atlas-creator/_shared/context.ts';
-import { creatorError, creatorErrorResponse } from '../atlas-creator/_shared/errors.ts';
+import { creatorError, creatorErrorResponse, optionsResponse, withCors } from '../atlas-creator/_shared/errors.ts';
 import { getProduction, writeCreatorAudit } from '../atlas-creator/_shared/repository.ts';
 
-const URL = Deno.env.get('SUPABASE_URL') || '';
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const NATIVE_URL = (Deno.env.get('ATLAS_NATIVE_COMPOSER_URL') || '').replace(/\/$/, '');
 const NATIVE_TOKEN = Deno.env.get('ATLAS_NATIVE_COMPOSER_TOKEN') || '';
@@ -22,8 +22,8 @@ function json(body: unknown, status = 200) {
 }
 
 function adminClient() {
-  if (!URL || !SERVICE_ROLE) throw creatorError('server_secret_not_configured', 503);
-  return createClient(URL, SERVICE_ROLE, {
+  if (!SUPABASE_URL || !SERVICE_ROLE) throw creatorError('server_secret_not_configured', 503);
+  return createClient(SUPABASE_URL, SERVICE_ROLE, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
 }
@@ -63,6 +63,27 @@ async function nativeFetch(path: string, init: RequestInit = {}) {
   });
 }
 
+// The composer already accepted the job. Only replay the GET for that same asset.
+async function downloadRenderedAsset(path: string) {
+  for (let attempts = 1; attempts <= 2; attempts++) {
+    const signal = AbortSignal.timeout(30000);
+    try {
+      const response = await nativeFetch(path, { method: 'GET', signal });
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (!bytes.length) throw creatorError('native_asset_empty', 502);
+        return { bytes, attempts };
+      }
+      await response.body?.cancel().catch(() => {});
+      if (![408, 502, 503, 504].includes(response.status)) break;
+    } catch (error) {
+      if (!(error instanceof TypeError) && !signal.aborted) throw error;
+    }
+    if (attempts === 1) await new Promise(resolve => setTimeout(resolve, 800));
+  }
+  throw creatorError('native_asset_fetch_failed', 502);
+}
+
 async function probeNative() {
   assertRuntimeConfigured();
   const response = await fetch(`${NATIVE_URL}/health`, { headers: { 'cache-control': 'no-cache' } });
@@ -73,7 +94,7 @@ async function probeNative() {
   return data;
 }
 
-async function ensureAssetBucket(sb: ReturnType<typeof createClient>) {
+async function ensureAssetBucket(sb: ReturnType<typeof adminClient>) {
   const { data } = await sb.storage.getBucket(ASSET_BUCKET);
   if (data) return;
   const { error } = await sb.storage.createBucket(ASSET_BUCKET, { public: false });
@@ -175,10 +196,7 @@ async function handleGenerate(req: Request) {
       updated_at: new Date().toISOString()
     }).eq('organization_id', ctx.orgId).eq('id', job.id);
 
-    const assetResponse = await nativeFetch(String(render.assetPath));
-    if (!assetResponse.ok) throw creatorError('native_asset_fetch_failed', 502);
-    const bytes = new Uint8Array(await assetResponse.arrayBuffer());
-    if (!bytes.length) throw creatorError('native_asset_empty', 502);
+    const { bytes, attempts } = await downloadRenderedAsset(String(render.assetPath));
 
     await ensureAssetBucket(sb);
     const storagePath = `${ctx.orgId}/${productionId}/${job.id}.mp4`;
@@ -222,6 +240,7 @@ async function handleGenerate(req: Request) {
       production_version: expectedVersion,
       generation_job_id: job.id,
       asset_id: asset.id,
+      asset_download_attempts: attempts,
       renderer: PROVIDER_ID,
       billing_class: 'zero-cost'
     });
@@ -251,9 +270,11 @@ async function route(req: Request) {
 }
 
 Deno.serve(async (req: Request) => {
+  const origin = req.headers.get('origin');
+  if (req.method === 'OPTIONS') return optionsResponse(origin);
   try {
-    return await route(req);
+    return withCors(await route(req), origin);
   } catch (error) {
-    return creatorErrorResponse(error);
+    return withCors(creatorErrorResponse(error), origin);
   }
 });
