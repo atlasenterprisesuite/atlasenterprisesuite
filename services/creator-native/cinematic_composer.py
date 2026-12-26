@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 from typing import Any
 
+from word_alignment import read_word_alignment, write_word_srt, file_sha256
+
 IMAGES = frozenset({'.png', '.jpg', '.jpeg', '.webp'})
 VIDEOS = frozenset({'.mp4', '.mov'})
 AUDIOS = frozenset({'.wav', '.mp3', '.m4a', '.flac'})
@@ -73,9 +75,16 @@ def validate_spec(spec: Any, assets: Path) -> dict:
         raise ValueError('timeline_too_long')
     voice = secure_asset(assets, spec['voice'], AUDIOS) if spec.get('voice') else None
     soundbed = secure_asset(assets, spec['soundbed'], AUDIOS) if spec.get('soundbed') else None
+    if 'word_alignment' in spec and (not spec.get('word_alignment') or not voice or spec.get('captions')):
+        raise ValueError('alignment_requires_voice_and_exclusive_caption_source')
     captions = secure_asset(assets, spec['captions'], frozenset({'.srt'})) if spec.get('captions') else None
+    word_cues = None
+    if 'word_alignment' in spec:
+        evidence = secure_asset(assets, spec['word_alignment'], frozenset({'.json'}))
+        word_cues = read_word_alignment(evidence, voice, spec.get('script'), math.floor(total * 1000))
     return {'size': (width, height), 'fps': fps, 'scenes': safe, 'dissolve': float(dissolve),
-            'total': total, 'voice': voice, 'soundbed': soundbed, 'captions': captions}
+            'total': total, 'voice': voice, 'soundbed': soundbed, 'captions': captions,
+            'word_cues': word_cues}
 
 
 def binary(name: str) -> str:
@@ -147,9 +156,12 @@ def render(spec: dict, assets: Path, output: Path) -> dict:
                   '-pix_fmt', 'yuv420p', str(assembled)])
         argv = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', str(assembled)]
         filters = []
-        if cfg['captions']:
+        if cfg['captions'] or cfg['word_cues']:
             srt = work / 'captions.srt'
-            shutil.copyfile(cfg['captions'], srt)
+            if cfg['word_cues']:
+                write_word_srt(cfg['word_cues'], srt)
+            else:
+                shutil.copyfile(cfg['captions'], srt)
             filters.append(f"subtitles={srt}:force_style='FontName=DejaVu Sans,FontSize=8,Outline=2,Alignment=2,MarginV=35'")
         if cfg['voice']:
             argv.extend(['-i', str(cfg['voice'])])
@@ -184,4 +196,6 @@ def render(spec: dict, assets: Path, output: Path) -> dict:
         raise RuntimeError('invalid_audio_output')
     return {'ok': True, 'output': str(output), 'duration_seconds': float(probe['format']['duration']),
             'scene_count': len(clips), 'dimensions': list(cfg['size']), 'execution': 'offline',
-            'published': False, 'generated_photorealistic_footage': False}
+            'published': False, 'generated_photorealistic_footage': False,
+            'caption_timing': 'word_evidence' if cfg['word_cues'] else ('provided_srt' if cfg['captions'] else 'none'),
+            'word_count': len(cfg['word_cues'] or []), 'sha256': file_sha256(output)}

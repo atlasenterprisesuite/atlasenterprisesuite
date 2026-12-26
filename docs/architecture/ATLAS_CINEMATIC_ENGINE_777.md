@@ -72,3 +72,46 @@ A merged commit would not prove runtime readiness. All claims must link to an
 exact SHA plus CI and functional checks; P0 remains open in the absence of
 those results. Never infer platform connection from the UI's disabled
 publish button or infer zero infrastructure cost from a local renderer.
+
+## Increment: verified local word timing and production assets
+
+This is an extension of the existing offline compositor, not the protected
+Creator Director runtime or another render service.
+
+- `local_voice.synthesize_local_voice`: optional preinstalled Piper neural
+  runtime, local ONNX/config inputs with operator-pinned SHA-256 digests, one
+  continuous script and bounded speaking-rate control. Outputs WAV and audio
+  evidence. No automatic downloads, remote inference or voice cloning.
+  Naturalness and consent remain editorial/rights gates.
+- `animated_bridge.render_bridge_clip`: optional local Blender + FFmpeg
+  generates actual animated original curve geometry, moving light sphere and
+  camera, exports a verified portrait H.264 clip. It is a narrow procedural
+  bridge preset, **not** a general animation model or a rigged human performer.
+  The generated video can be staged as an ordinary scene in the compositor.
+- `word_alignment.recognize_local`: optional installed faster-whisper and
+  local CTranslate2 model directory; CPU only, word timestamps from decoded
+  voice, 250 ms contextual padding subtracted from returned timestamps.
+  No remote model fallback. A missing/uncertain/mismatched word is a failure,
+  not a guessed timestamp or a reason to silently rewrite the approved script.
+- `render` accepts optional `word_alignment` (staged JSON basename),
+  `voice` (staged audio basename), and `script` (approved narration).
+  The JSON schema v1 requires the voice SHA-256 and ordered words
+  `{text, start_ms, end_ms, confidence}`. Word counts and Unicode-normalized
+  spelling must match the approved script, timings must be ordered,
+  nonoverlapping, nonnegative, and bounded by decoded-audio duration and
+  timeline; the initial recognizer confidence gate is >=0.70 per word.
+  The legacy SRT option and word evidence are mutually exclusive. Validated
+  evidence renders one cue per word; output identifies timing mode, count,
+  and its own SHA-256 hash.
+- These checks establish evidence consistency and sample-bound timing, not
+  cryptographic provenance of a third-party JSON file nor human-audited
+  acoustic accuracy. Run only with trusted operator staging; reject
+  untrusted files and unauthorized use. Explicit model licensing, runtime
+  provenance, no-egress process isolation, authorization, and editorial
+  acceptance remain separate release gates. The existing web editor #1110
+  still needs authenticated integration and actual preview/export E2E.
+
+Tests: `python -m unittest discover -s services/creator-native -p 'test_*.py' -v`
+(or the two focused modules). Real runtime smoke checks use operator-installed
+Piper/Blender/FFmpeg/faster-whisper; no binaries, models, or personal media are
+committed. No deployment or publication is authorized.

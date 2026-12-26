@@ -71,3 +71,73 @@ class CinematicSafetyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class WordTimingContractTests(unittest.TestCase):
+    def setUp(self):
+        CinematicSafetyTests.setUp(self)
+        import hashlib
+        import json
+        import wave
+        with wave.open(str(self.assets / 'voice.wav'), 'wb') as audio:
+            audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            audio.writeframes(b'\0\0' * 16000)
+        self.doc = {
+            'schema_version': 1,
+            'audio_sha256': hashlib.sha256((self.assets / 'voice.wav').read_bytes()).hexdigest(),
+            'words': [{'text': 'Volvamos', 'start_ms': 100, 'end_ms': 400, 'confidence': .95},
+                      {'text': 'a', 'start_ms': 410, 'end_ms': 480, 'confidence': .93},
+                      {'text': 'conectar', 'start_ms': 490, 'end_ms': 900, 'confidence': .94}],
+        }
+        self.spec.update(voice='voice.wav', script='Volvamos a conectar.', word_alignment='words.json')
+        self.write_doc()
+
+    def tearDown(self):
+        CinematicSafetyTests.tearDown(self)
+
+    def write_doc(self):
+        import json
+        (self.assets / 'words.json').write_text(json.dumps(self.doc), encoding='utf-8')
+
+    def test_word_alignment_is_consumed_and_bound_to_voice(self):
+        cfg = validate_spec(self.spec, self.assets)
+        self.assertEqual(len(cfg['word_cues']), 3)
+        self.assertEqual(cfg['word_cues'][0]['start_ms'], 100)
+        self.assertEqual(cfg['word_cues'][2]['text'], 'conectar')
+
+    def test_word_alignment_rejects_nonmatching_audio(self):
+        self.doc['audio_sha256'] = '0' * 64
+        self.write_doc()
+        with self.assertRaisesRegex(ValueError, 'alignment_audio_hash_mismatch'):
+            validate_spec(self.spec, self.assets)
+
+    def test_word_alignment_rejects_wrong_transcript(self):
+        self.doc['words'][0]['text'] = 'Vamos'
+        self.write_doc()
+        with self.assertRaisesRegex(ValueError, 'alignment_transcript_mismatch'):
+            validate_spec(self.spec, self.assets)
+
+    def test_word_alignment_rejects_overlap_low_confidence_and_audio_overrun(self):
+        import copy
+        baseline = copy.deepcopy(self.doc)
+        for field, value in [('start_ms', 390), ('confidence', .2), ('end_ms', 1200)]:
+            with self.subTest(field=field):
+                self.doc = copy.deepcopy(baseline)
+                self.doc['words'][1][field] = value
+                self.write_doc()
+                with self.assertRaises(ValueError):
+                    validate_spec(self.spec, self.assets)
+
+    def test_word_alignment_requires_voice_and_rejects_parallel_caption_source(self):
+        for overlay in ({'voice': None}, {'captions': 'other.srt'}):
+            with self.subTest(overlay=overlay), self.assertRaises(ValueError):
+                validate_spec({**self.spec, **overlay}, self.assets)
+
+    def test_word_alignment_render_consumes_evidence(self):
+        result = render(self.spec, self.assets, self.root / 'render' / 'words.mp4')
+        self.assertEqual(result['caption_timing'], 'word_evidence')
+        self.assertEqual(result['word_count'], 3)
+        self.assertEqual(len(result['sha256']), 64)
+
+
+if __name__ == '__main__':
+    unittest.main()
