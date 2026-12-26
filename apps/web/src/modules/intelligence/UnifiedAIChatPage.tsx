@@ -1,9 +1,13 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { recoverDialogueDelivery, type DialogueReadOutcome } from '../../assistant/dialogueRecovery';
 import { useAssistantVoice } from '../../assistant/useAssistantVoice';
 import { detectPcmWavRecordingCapability, recordAssistantPcmWavChunk } from '../../assistant/voice';
 import {
   getAssistantConversation,
+  readAssistantDialogue,
+  stopAssistantDialogue,
+  watchAssistantDialogue,
   getAssistantBackgroundStatus,
   getAssistantStatus,
   listAssistantConversations,
@@ -96,6 +100,7 @@ function textOf(message: AssistantStoredMessage) {
 
 function metaOf(message: AssistantStoredMessage) {
   if (typeof message.content === 'string') return '';
+  if(message.dialogue_turn && message.content.dialogue) return message.content.dialogue.provider+' → '+message.content.dialogue.listener+' · Turn '+message.dialogue_turn;
   const providers = message.content?.routing?.providers;
   return Array.isArray(providers) && providers.length ? 'via ' + providers.join(' + ') : '';
 }
@@ -148,6 +153,10 @@ export function UnifiedAIChatPage() {
   const [prompt, setPrompt] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dialogueEnabled,setDialogueEnabled]=useState(false);
+  const [dialogueTurns,setDialogueTurns]=useState<2|4>(2);
+  const [dialogueState,setDialogueState]=useState<'idle'|'connecting'|'subscribed'|'polling'>('idle');
+  const dialogueRef=useRef<{trace:string;controller:AbortController;cancelled:boolean;close:()=>void}|null>(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -178,7 +187,8 @@ export function UnifiedAIChatPage() {
   const selectedProvider = mode === 'auto' || mode === 'council'
     ? null
     : providers.find((provider) => provider.id === mode) || null;
-  const routeReady = mode === 'auto'
+  const dialogueReady=status?.cost_policy?.dialogue_enabled===true && status?.cost_policy?.enforce_zero_cost===true && ['openai','gemini'].every(id=>verifiedProviders.some(p=>p.id===id)&&status?.cost_policy?.zero_cost_providers?.includes(id));
+  const routeReady = dialogueEnabled ? dialogueReady && !translatorEnabled && !conversationTranslatorEnabled : mode === 'auto'
     ? verifiedProviders.length > 0
     : mode === 'council'
       ? verifiedProviders.length >= 2
@@ -242,6 +252,9 @@ export function UnifiedAIChatPage() {
     return () => {
       conversationSessionRef.current += 1;
       pageActiveRef.current = false;
+      const run=dialogueRef.current;
+      if(run){run.cancelled=true;run.close();run.controller.abort();void stopAssistantDialogue(run.trace).catch(()=>{});}
+
     };
   }, []);
 
@@ -263,7 +276,7 @@ export function UnifiedAIChatPage() {
   }
 
   async function openConversation(id: string) {
-    if (loadingConversation) return;
+    if (loadingConversation || busy) return;
     setLoadingConversation(true);
     setSidebarOpen(false);
     setError('');
@@ -285,6 +298,7 @@ export function UnifiedAIChatPage() {
   }
 
   function startNewConversation() {
+    if(busy)return;
     stopConversationSession();
     setConversationId(null);
     conversationIdRef.current = null;
@@ -393,9 +407,89 @@ export function UnifiedAIChatPage() {
     if (pageActiveRef.current) setError('background_timeout');
   }
 
+  async function interruptDialogue() {
+    const run=dialogueRef.current;if(!run)return;
+    run.cancelled=true;run.close();run.controller.abort();voice.stopSpeech();
+    try{await stopAssistantDialogue(run.trace);}catch{if(pageActiveRef.current)setError('dialogue_cancel_unconfirmed');}
+  }
+
+  async function executeDialogue(value:string) {
+    if(dialogueRef.current||!dialogueReady)return;
+    const trace=crypto.randomUUID(),controller=new AbortController();
+    const run={trace,controller,cancelled:false,close:()=>{}};
+    dialogueRef.current=run;
+    setBusy(true);setError('');setDialogueState('connecting');
+    const seen=new Set<string>();let reading:Promise<DialogueReadOutcome>|null=null;let finalized=false;
+    let speech=Promise.resolve();
+    const key='dialogue-user-'+trace;
+    setMessages(current=>[...current,{key,role:'user',text:value}]);
+    async function loadLedger():Promise<DialogueReadOutcome> {
+      try{
+        const state=await readAssistantDialogue(trace);
+        if(run.cancelled||dialogueRef.current!==run||!pageActiveRef.current)return 'cancelled';
+        setConversationId(state.conversation_id);conversationIdRef.current=state.conversation_id;
+        const incoming:DisplayMessage[]=[];
+        for(const message of state.messages||[]){
+          if(seen.has(message.id))continue;
+          seen.add(message.id);
+          if(message.role==='user'){incoming.push({key:message.id,role:'user',text:textOf(message)});continue;}
+          if(!message.dialogue_turn)continue;
+          const text=textOf(message);
+          incoming.push({key:message.id,role:'assistant',text,meta:metaOf(message)});
+          if(voice.speechEnabled&&voice.speechCapability==='ready'){
+            speech=speech.then(async()=>{if(!run.cancelled&&dialogueRef.current===run&&!voice.microphoneActive)await voice.speak(text,targetLanguage);}).catch(()=>{if(pageActiveRef.current&&!run.cancelled)setError('speech_unavailable');});
+          }
+        }
+        if(incoming.length)setMessages(current=>[...current.filter(m=>m.key!==key),...incoming]);
+        if(state.status==='failed')setError(state.error_code||'dialogue_interrupted');
+        return 'found';
+      }catch(cause){
+        return cause instanceof Error&&cause.message==='request_not_found'?'missing':'unknown';
+      }
+    }
+    function refresh(force=false):Promise<DialogueReadOutcome> {
+      if(run.cancelled||dialogueRef.current!==run||!pageActiveRef.current)return Promise.resolve('cancelled');
+      if(finalized&&!force)return Promise.resolve('cancelled');
+      if(reading)return reading;
+      const pending=loadLedger();reading=pending;
+      void pending.finally(()=>{if(reading===pending)reading=null;});
+      return pending;
+    }
+    async function finalRead():Promise<DialogueReadOutcome> {
+      finalized=true;run.close();
+      if(reading)await reading;
+      return refresh(true);
+    }
+    let unsubscribe=()=>{};
+    let poll:ReturnType<typeof setInterval>|undefined;
+    run.close=()=>{unsubscribe();if(poll!==undefined)clearInterval(poll);};
+    try {
+      unsubscribe=watchAssistantDialogue(trace,()=>void refresh(),state=>{if(!run.cancelled&&pageActiveRef.current)setDialogueState(state);});
+      poll=setInterval(()=>void refresh(),3000);
+      const result=await sendAssistantWorkspaceMessage({message:value,conversationId:conversationIdRef.current,mode:'council',profile,executionMode:'interactive',responsePreferences,dialogue:{id:trace,turns:dialogueTurns},signal:controller.signal});
+      if(run.cancelled)return;
+      if(result.conversation_id){setConversationId(result.conversation_id);conversationIdRef.current=result.conversation_id;}
+      // A final authenticated read catches any missed socket event. Wait until a concurrent refresh finishes.
+      await finalRead();
+      if(seen.size<dialogueTurns+1)throw new Error('dialogue_persistence_unconfirmed');
+      await Promise.race([speech,new Promise<void>(resolve=>controller.signal.addEventListener("abort",()=>resolve(),{once:true}))]);
+    }catch(cause){
+      if(!run.cancelled&&pageActiveRef.current){
+        const failure=cause instanceof Error?cause.message:'assistant_request_failed';
+        const delivery=await recoverDialogueDelivery({read:finalRead,delivered:()=>seen.size>0,failure,cancelled:()=>run.cancelled||!pageActiveRef.current||dialogueRef.current!==run});
+        if(delivery==='cancelled')return;
+        setError(delivery==='unconfirmed'?'dialogue_delivery_unconfirmed':failure);
+        if(delivery==='not_sent'){setMessages(current=>current.filter(m=>m.key!==key));setPrompt(current=>current||value);}
+      }
+    }finally{
+      run.close();if(dialogueRef.current===run){dialogueRef.current=null;if(pageActiveRef.current){setBusy(false);setDialogueState('idle');void refreshHistory();}}
+    }
+  }
+
   async function executeMessage(message: string) {
     const value = message.trim();
     if (!value || busy || !routeReady) return;
+    if(dialogueEnabled){await executeDialogue(value);return;}
 
     const optimisticKey = 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     setMessages((current) => [
@@ -1320,6 +1414,15 @@ export function UnifiedAIChatPage() {
                   ) : null}
                 </div>
 
+                <label className="atlas-ai-composer-route">
+                  <input type="checkbox" checked={dialogueEnabled} disabled={busy||(!dialogueEnabled&&(!dialogueReady||translatorEnabled||conversationTranslatorEnabled))} onChange={event=>{setDialogueEnabled(event.target.checked);if(event.target.checked)setMode('council');}} />
+                  OpenAI ↔ Gemini
+                </label>
+                {dialogueEnabled ? <>
+                  <select aria-label="Dialogue turns" value={dialogueTurns} disabled={busy} onChange={event=>setDialogueTurns(event.target.value==='4'?4:2)}><option value="2">2 turns</option><option value="4">4 turns</option></select>
+                  <span role="status" className="atlas-ai-composer-route">{dialogueState==='subscribed'?'Realtime subscribed':dialogueState==='polling'?'Recovering via ledger':dialogueState==='connecting'?'Connecting':'Dialogue ready'}</span>
+                  {busy&&dialogueRef.current?<button type="button" onClick={()=>void interruptDialogue()}>Stop dialogue</button>:null}
+                </>:null}
                 <span className="atlas-ai-composer-route">{selectedMode.short} · {selectedProfile.label}</span>
 
                 <button

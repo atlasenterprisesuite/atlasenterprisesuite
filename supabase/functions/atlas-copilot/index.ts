@@ -25,7 +25,7 @@ const LIVE='/functions/v1/atlas-live';
 const SELF='/functions/v1/atlas-copilot';
 const REPAIR='/functions/v1/atlas-repair-bridge';
 const ORACLE='/functions/v1/atlas-oracle';
-const VERSION=19;
+const VERSION=22;
 const READINESS_CACHE_TTL_MS=15_000;
 const readinessCache=new Map();
 const DEFAULT_OPENAI_MODEL=DEFAULT_MODELS.openai;
@@ -124,6 +124,7 @@ function runtime(){
   const diarizationProvider=clean(Deno.env.get('ATLAS_DIARIZATION_PROVIDER'))||'atlas-local-diarization';
   const diarizationModel=clean(Deno.env.get('ATLAS_DIARIZATION_MODEL'));
   const costPolicy={
+    dialogue_enabled:boolEnv('ATLAS_AI_DIALOGUE_ENABLED',false),
     allowed_providers:csvEnv('ATLAS_AI_ALLOWED_PROVIDERS').filter(id=>PROVIDER_IDS.includes(id)),
     zero_cost_providers:(()=>{const ids=csvEnv('ATLAS_AI_ZERO_COST_PROVIDERS').filter(id=>PROVIDER_IDS.includes(id));return ids.length?ids:['atlas-local'];})(),
     enforce_zero_cost:boolEnv('ATLAS_AI_ENFORCE_ZERO_COST',true),
@@ -339,7 +340,7 @@ async function handleStatus(req){
   const zeroCostReady=providers.some(p=>rt.costPolicy.zero_cost_providers.includes(p.id)&&p.configured===true&&p.verified===true);
   const emergencyConfigured=rt.costPolicy.emergency_openai_enabled===true&&rt.costPolicy.emergency_openai_daily_budget_usd>0&&rt.costPolicy.emergency_openai_reserve_usd>0;
   const emergencyReady=emergencyConfigured&&openai?.configured===true&&openai?.verified===true;
-  return json({ok:true,authenticated:true,local_runtime:{state:localAi.state,last_error_code:localAi.lastErrorCode,last_verified_at:localAi.lastVerifiedAt,host_required:localAi.state!=='verified'},diarization,provider:'openai',provider_state:legacyProviderState(openai),model:openai?.model||null,models:rt.openaiModels,providers,modes:['auto',...PROVIDER_IDS,'council'],api:'unified-provider-router',storage_state:rt.storageConfigured?'configured':'not_configured',organization:resolved.context.organization_id,role:resolved.context.roles[0]||null,capabilities:['generation','reasoning','private-oracle'],profiles:['fast','balanced','deep'],cost_policy:{enforce_zero_cost:rt.costPolicy.enforce_zero_cost,automatic_paid_calls:emergencyReady||(!rt.costPolicy.enforce_zero_cost&&(rt.costPolicy.allow_paid_single||rt.costPolicy.allow_council)),automatic_api_cost_usd:emergencyReady?rt.costPolicy.emergency_openai_reserve_usd:rt.costPolicy.enforce_zero_cost?0:null,zero_cost_ready:zeroCostReady,allow_paid_single:rt.costPolicy.allow_paid_single,allow_council:rt.costPolicy.allow_council,allowed_providers:rt.costPolicy.allowed_providers,zero_cost_providers:rt.costPolicy.zero_cost_providers,emergency_openai_fallback:{enabled:rt.costPolicy.emergency_openai_enabled,configured:emergencyConfigured,ready:emergencyReady,daily_budget_usd:rt.costPolicy.emergency_openai_daily_budget_usd,reserve_usd:rt.costPolicy.emergency_openai_reserve_usd,max_output_tokens:rt.costPolicy.emergency_openai_max_output_tokens}},repositoryMutation:'atlas-direct-deploy'});
+  return json({ok:true,authenticated:true,local_runtime:{state:localAi.state,last_error_code:localAi.lastErrorCode,last_verified_at:localAi.lastVerifiedAt,host_required:localAi.state!=='verified'},diarization,provider:'openai',provider_state:legacyProviderState(openai),model:openai?.model||null,models:rt.openaiModels,providers,modes:['auto',...PROVIDER_IDS,'council'],api:'unified-provider-router',storage_state:rt.storageConfigured?'configured':'not_configured',organization:resolved.context.organization_id,role:resolved.context.roles[0]||null,capabilities:['generation','reasoning','private-oracle'],profiles:['fast','balanced','deep'],cost_policy:{dialogue_enabled:rt.costPolicy.dialogue_enabled,enforce_zero_cost:rt.costPolicy.enforce_zero_cost,automatic_paid_calls:emergencyReady||(!rt.costPolicy.enforce_zero_cost&&(rt.costPolicy.allow_paid_single||rt.costPolicy.allow_council)),automatic_api_cost_usd:emergencyReady?rt.costPolicy.emergency_openai_reserve_usd:rt.costPolicy.enforce_zero_cost?0:null,zero_cost_ready:zeroCostReady,allow_paid_single:rt.costPolicy.allow_paid_single,allow_council:rt.costPolicy.allow_council,allowed_providers:rt.costPolicy.allowed_providers,zero_cost_providers:rt.costPolicy.zero_cost_providers,emergency_openai_fallback:{enabled:rt.costPolicy.emergency_openai_enabled,configured:emergencyConfigured,ready:emergencyReady,daily_budget_usd:rt.costPolicy.emergency_openai_daily_budget_usd,reserve_usd:rt.costPolicy.emergency_openai_reserve_usd,max_output_tokens:rt.costPolicy.emergency_openai_max_output_tokens}},repositoryMutation:'atlas-direct-deploy'});
 }
 async function handleOracle(req,body,message,oracleIntent,resolved){
   const authorization=req.headers.get('authorization')||'';
@@ -359,7 +360,12 @@ async function handleChat(req){
   if(req.method!=='POST')return json({ok:false,error:'method_not_allowed'},405);
   const body=await parseJson(req),resolved=await contextFor(req,body?.organization_id),rt=runtime(),store=storeFor(rt.serviceRoleKey),message=String(body?.message||'').trim();
   if(!message)return json({ok:false,error:'invalid_input'},400);
-  const oracleIntent=detectOracleIntent(message);
+  if(body?.dialogue_turns!==undefined){
+    if(![2,4].includes(body.dialogue_turns)||body.mode!=='council')return json({ok:false,error:'invalid_dialogue_turns'},400);
+    if(rt.costPolicy.dialogue_enabled!==true||rt.costPolicy.enforce_zero_cost!==true||!['openai','gemini'].every(id=>rt.costPolicy.zero_cost_providers.includes(id)))return json({ok:false,error:'dialogue_disabled'},403);
+    if(body.execution_mode==='background')return json({ok:false,error:'dialogue_requires_interactive'},400);
+  }
+  const oracleIntent=body?.dialogue_turns===undefined?detectOracleIntent(message):null;
   if(oracleIntent)return await handleOracle(req,body,message,oracleIntent,resolved);
   const requestedModule=body?.context!==undefined&&body?.module===undefined?'workbench':String(body?.module||'atlas');
   const clientLegacy=String(body?.context||'').trim().slice(0,4000),intent=String(body?.intent||'balanced'),mode=String(body?.mode||'auto'),requestedExecutionMode=String(body?.execution_mode||'auto'),executionMode=['auto','interactive','background'].includes(requestedExecutionMode)?requestedExecutionMode:'auto';
@@ -367,12 +373,16 @@ async function handleChat(req){
   const legacy=[clientLegacy,memory.text].filter(Boolean).join('\n\n').slice(0,12000);
   const {registry,providers}=await readinessFor(rt,intent);
   const router=createIntelligenceRouter({providers,allowedProviders:rt.costPolicy.allowed_providers,preferredProviders:rt.costPolicy.zero_cost_providers,taskRouting:{resolveTaskRoute},costPolicy:rt.costPolicy});
-  const council=createCouncilOrchestrator({registry,synthesizer:synthesizeCouncil});
+  const council=createCouncilOrchestrator({registry,synthesizer:synthesizeCouncil,editorialEnabled:true});
   const gateway=createIntelligenceGateway({router,registry,council,store,costPolicy:rt.costPolicy,toolGateway:createToolGateway(),classifier:classifyTask,authorizeContext:async()=>(await contextFor(req,body?.organization_id)).context});
   const request=body?.context!==undefined&&body?.module===undefined
     ?{module:'workbench',intent:'balanced',mode,message,capabilities_requested:['generation'],client_metadata:{legacy_context_present:Boolean(legacy),atlas_memory_records:memory.recordIds},legacy_context:legacy}
     :{module:body?.module||'atlas',intent,mode,message,conversation_id:body?.conversation_id||null,capabilities_requested:Array.isArray(body?.capabilities_requested)?body.capabilities_requested:['generation'],client_metadata:{...(body?.client_metadata&&typeof body.client_metadata==='object'?body.client_metadata:{}),atlas_memory_records:memory.recordIds},legacy_context:legacy};
-  if(shouldRunInBackground({executionMode,message,profile:intent})){
+  if(body?.dialogue_turns!==undefined){
+    if(executionMode==='background')return json({ok:false,error:'dialogue_requires_interactive'},400);
+    Object.assign(request,{dialogue_turns:body.dialogue_turns,dialogue_id:body.dialogue_id});
+  }
+  if(body?.dialogue_turns===undefined&&shouldRunInBackground({executionMode,message,profile:intent})){
     const brain=createBackgroundBrain({router,registry,store,costPolicy:rt.costPolicy,runDetached:edgeBackgroundRunner(),authorizeContext:async()=>(await contextFor(req,body?.organization_id)).context});
     try{
       const background=await brain.start({context:resolved.context,request});
@@ -381,7 +391,7 @@ async function handleChat(req){
       if(executionMode==='background'||error?.code!=='background_provider_unavailable')throw error;
     }
   }
-  const result=await gateway.execute({context:resolved.context,request});
+  const result=await gateway.execute({context:resolved.context,request,signal:req.signal});
   return json({ok:true,...result,text:result.output,provider_state:'verified_for_request',provider_readiness:providers,memory:{approved_records_used:memory.recordIds.length,record_ids:memory.recordIds},execution:{repositoryMutation:false,repairQueue:'available',mode:'analysis'}});
 }
 
@@ -393,13 +403,21 @@ async function handleRequest(req: Request){
       const zeroCostReady=providers.some(p=>rt.costPolicy.zero_cost_providers.includes(p.id)&&p.configured===true&&p.verified===true);
       const emergencyConfigured=rt.costPolicy.emergency_openai_enabled===true&&rt.costPolicy.emergency_openai_daily_budget_usd>0&&rt.costPolicy.emergency_openai_reserve_usd>0;
       const emergencyReady=emergencyConfigured&&openai?.configured===true&&openai?.verified===true;
-      return json({ok:true,state:'ready',service:'atlas-copilot',local_runtime:{state:localAi.state,last_error_code:localAi.lastErrorCode,last_verified_at:localAi.lastVerifiedAt,host_required:localAi.state!=='verified'},diarization,version:VERSION,auth:'atlas-session-required-for-prompts',provider:'openai',provider_state:legacyProviderState(openai),model:openai?.model||null,models:rt.openaiModels,providers,modes:['auto',...PROVIDER_IDS,'council'],api:'unified-provider-router',reasoning_profiles:{fast:'low',balanced:'medium',deep:'high'},storage_state:rt.storageConfigured?'configured':'not_configured',cost_policy:{enforce_zero_cost:rt.costPolicy.enforce_zero_cost,automatic_paid_calls:emergencyReady||(!rt.costPolicy.enforce_zero_cost&&(rt.costPolicy.allow_paid_single||rt.costPolicy.allow_council)),automatic_api_cost_usd:emergencyReady?rt.costPolicy.emergency_openai_reserve_usd:rt.costPolicy.enforce_zero_cost?0:null,zero_cost_ready:zeroCostReady,allow_paid_single:rt.costPolicy.allow_paid_single,allow_council:rt.costPolicy.allow_council,zero_cost_providers:rt.costPolicy.zero_cost_providers,emergency_openai_fallback:{enabled:rt.costPolicy.emergency_openai_enabled,configured:emergencyConfigured,ready:emergencyReady,daily_budget_usd:rt.costPolicy.emergency_openai_daily_budget_usd,reserve_usd:rt.costPolicy.emergency_openai_reserve_usd,max_output_tokens:rt.costPolicy.emergency_openai_max_output_tokens}},repositoryMutation:'atlas-direct-deploy',repairBridge:REPAIR,oracle:ORACLE,checkedAt:new Date().toISOString()});
+      return json({ok:true,state:'ready',service:'atlas-copilot',local_runtime:{state:localAi.state,last_error_code:localAi.lastErrorCode,last_verified_at:localAi.lastVerifiedAt,host_required:localAi.state!=='verified'},diarization,version:VERSION,auth:'atlas-session-required-for-prompts',provider:'openai',provider_state:legacyProviderState(openai),model:openai?.model||null,models:rt.openaiModels,providers,modes:['auto',...PROVIDER_IDS,'council'],api:'unified-provider-router',reasoning_profiles:{fast:'low',balanced:'medium',deep:'high'},storage_state:rt.storageConfigured?'configured':'not_configured',cost_policy:{dialogue_enabled:rt.costPolicy.dialogue_enabled,enforce_zero_cost:rt.costPolicy.enforce_zero_cost,automatic_paid_calls:emergencyReady||(!rt.costPolicy.enforce_zero_cost&&(rt.costPolicy.allow_paid_single||rt.costPolicy.allow_council)),automatic_api_cost_usd:emergencyReady?rt.costPolicy.emergency_openai_reserve_usd:rt.costPolicy.enforce_zero_cost?0:null,zero_cost_ready:zeroCostReady,allow_paid_single:rt.costPolicy.allow_paid_single,allow_council:rt.costPolicy.allow_council,zero_cost_providers:rt.costPolicy.zero_cost_providers,emergency_openai_fallback:{enabled:rt.costPolicy.emergency_openai_enabled,configured:emergencyConfigured,ready:emergencyReady,daily_budget_usd:rt.costPolicy.emergency_openai_daily_budget_usd,reserve_usd:rt.costPolicy.emergency_openai_reserve_usd,max_output_tokens:rt.costPolicy.emergency_openai_max_output_tokens}},repositoryMutation:'atlas-direct-deploy',repairBridge:REPAIR,oracle:ORACLE,checkedAt:new Date().toISOString()});
     }
     if(api==='status')return await handleStatus(req);
     if(api==='usage')return await handleUsage(req);
     if(api==='history')return await handleHistory(req);
     if(api==='conversation')return await handleConversation(req,url);
     if(api==='background')return await handleBackground(req,url);
+    if(api==='dialogue'){
+      const resolved=await contextFor(req),store=storeFor(runtime().serviceRoleKey);
+      const trace=String(url.searchParams.get('trace_id')||'');
+      if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trace))return json({ok:false,error:'invalid_dialogue_id'},400);
+      if(req.method==='GET')return json({ok:true,...await store.readDialogue({context:resolved.context,trace_id:trace})});
+      if(req.method==='POST')return json({ok:true,cancelled:await store.cancelDialogue({context:resolved.context,trace_id:trace,reason:'dialogue_interrupted'})});
+      return json({ok:false,error:'method_not_allowed'},405);
+    }
     if(api==='chat')return await handleChat(req);
     if(api==='diarize')return await handleDiarize(req);
     const html=renderAtlasCopilotPage({supabaseUrl:U,publishableKey:K,selfPath:SELF,repairPath:REPAIR,livePath:LIVE,version:VERSION});

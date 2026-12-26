@@ -1,4 +1,4 @@
-import { authorizedAtlasFetch, getActiveAtlasOrganization } from '../lib/atlasSession';
+import { authorizedAtlasFetch, getActiveAtlasOrganization, getAtlasRealtimeConnection } from '../lib/atlasSession';
 import { resolveAssistantModule } from './routeContext';
 
 export type AssistantMode = 'auto' | 'atlas-local' | 'openai' | 'bedrock' | 'gemini' | 'anthropic' | 'grok' | 'deepseek' | 'mistral' | 'qwen' | 'codex-sovereign' | 'council';
@@ -62,6 +62,7 @@ export type AssistantStatusResponse = {
     error?: string | null;
   };
   cost_policy?: {
+    dialogue_enabled?: boolean;
     enforce_zero_cost?: boolean;
     automatic_paid_calls?: boolean;
     automatic_api_cost_usd?: number | null;
@@ -107,8 +108,11 @@ export type AssistantConversation = {
 export type AssistantStoredMessage = {
   id: string;
   role: 'user' | 'assistant' | string;
+  dialogue_turn?: number | null;
+  trace_id?: string;
   content: {
     text?: string;
+    dialogue?: {turn: number; provider: string; listener: string; model?: string | null};
     routing?: {
       mode?: string;
       providers?: string[];
@@ -130,7 +134,8 @@ export type AssistantChatResponse = {
   mode?: AssistantMode;
   profile?: AssistantProfile;
   fallback_used?: boolean;
-  contributions?: Array<{ provider: string; model: string | null; text: string }>;
+  strategy?: 'editorial' | 'parallel' | string | null;
+  contributions?: Array<{ provider: string; model: string | null; role?: 'draft' | 'review' | 'contributor' | string | null; text?: string; turn?: number; listener?: string }>;
   background?: boolean;
   status?: string;
   persisted?: boolean;
@@ -269,6 +274,8 @@ export async function sendAssistantWorkspaceMessage(input: {
   profile: AssistantProfile;
   executionMode?: AssistantExecutionMode;
   responsePreferences?: AssistantResponsePreferences;
+  dialogue?: {id: string; turns: 2 | 4};
+  signal?: AbortSignal;
 }): Promise<AssistantChatResponse> {
   const message = input.message.trim();
   if (!message) throw new Error('assistant_message_required');
@@ -277,7 +284,9 @@ export async function sendAssistantWorkspaceMessage(input: {
   const response = await authorizedAtlasFetch('/functions/v1/atlas-copilot?api=chat', {
     method: 'POST',
     headers,
+    signal: input.signal,
     body: JSON.stringify({
+      ...(input.dialogue ? {dialogue_turns: input.dialogue.turns, dialogue_id: input.dialogue.id} : {}),
       organization_id: organization.id,
       module: 'assistant',
       intent: input.profile,
@@ -335,4 +344,34 @@ export async function sendAssistantMessage(input: {
     })
   });
   return parseCopilotResponse<AssistantChatResponse>(response);
+}
+
+export async function readAssistantDialogue(trace: string): Promise<{conversation_id: string; status: string; error_code?: string; messages: AssistantStoredMessage[]}> {
+  const {headers}=await assistantHeaders();
+  return parseCopilotResponse(await authorizedAtlasFetch('/functions/v1/atlas-copilot?api=dialogue&trace_id='+encodeURIComponent(trace),{headers}));
+}
+export async function stopAssistantDialogue(trace: string): Promise<{cancelled: boolean}> {
+  const {headers}=await assistantHeaders();
+  return parseCopilotResponse(await authorizedAtlasFetch('/functions/v1/atlas-copilot?api=dialogue&trace_id='+encodeURIComponent(trace),{method:'POST',headers}));
+}
+
+// Supabase Postgres Changes is a wake-up signal only. Content is fetched again
+// through the authenticated owner-scoped Edge endpoint, never trusted from socket frames.
+export function watchAssistantDialogue(trace: string,onWake:()=>void,onState:(state:'connecting'|'subscribed'|'polling')=>void):()=>void {
+  if(!/^[0-9a-f-]{36}$/i.test(trace))throw new Error('invalid_dialogue_id');
+  const cfg=getAtlasRealtimeConnection();
+  let socket: WebSocket | undefined, heartbeat: ReturnType<typeof setInterval> | undefined, closed=false;
+  const topic='realtime:atlas-dialogue-'+trace;
+  let ref=0;
+  function send(topicName:string,event:string,payload:object){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({topic:topicName,event,payload,ref:String(++ref)}));}
+  try {
+    if(!cfg.accessToken)throw new Error('authentication_required');
+    const url=new URL('/realtime/v1/websocket',cfg.url);if(url.protocol!=='https:')throw new Error('realtime_https_required');url.protocol='wss:';url.searchParams.set('apikey',cfg.publishableKey);url.searchParams.set('vsn','1.0.0');
+    socket=new WebSocket(url);
+    onState('connecting');
+    socket.onopen=()=>{if(closed)return;send(topic,'phx_join',{config:{broadcast:{ack:false,self:false},presence:{enabled:false},postgres_changes:[{event:'INSERT',schema:'public',table:'atlas_ai_messages',filter:'trace_id=eq.'+trace}],private:false},access_token:cfg.accessToken});heartbeat=setInterval(()=>send('phoenix','heartbeat',{}),25000);};
+    socket.onmessage=event=>{if(closed)return;try{const frame=JSON.parse(String(event.data));if(frame.topic!==topic)return;if(frame.event==='phx_reply'&&frame.ref==='1'){if(frame.payload?.status==='ok'&&Array.isArray(frame.payload?.response?.postgres_changes)&&frame.payload.response.postgres_changes.length){onState('subscribed');onWake();}else onState('polling');}else if(frame.event==='postgres_changes')onWake();else if(frame.event==='phx_error'||frame.event==='phx_close')onState('polling');}catch{/* untrusted frames are ignored */}};
+    socket.onerror=socket.onclose=()=>{if(!closed)onState('polling');};
+  }catch{onState('polling');}
+  return ()=>{closed=true;if(heartbeat)clearInterval(heartbeat);if(socket){send(topic,'phx_leave',{});socket.close();}};
 }

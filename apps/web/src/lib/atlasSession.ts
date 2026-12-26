@@ -94,6 +94,10 @@ export function getCachedAtlasShellOrganization() {
   return cachedAtlasShellOrganization;
 }
 
+export function getAtlasRealtimeConnection() {
+  return { url: SUPABASE_URL, publishableKey: PUBLISHABLE_KEY, accessToken: getAtlasAccessToken() };
+}
+
 export function getAtlasAccessToken() {
   return readAccessToken();
 }
